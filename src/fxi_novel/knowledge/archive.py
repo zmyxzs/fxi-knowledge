@@ -975,12 +975,23 @@ def split_entry_key(entry_key: str, module: str = "") -> tuple[str, str]:
     return subject, predicate
 
 
+STATE_DIRECTION_LABELS = {
+    "increase": "增加",
+    "decrease": "减少",
+    "set": "设为",
+    "add": "获得",
+    "remove": "失去",
+}
+
+
 def state_delta_value(delta: dict) -> str | None:
     """Readable canonical value for one chapter_memory state delta.
 
     ``to`` wins when present; ledger deltas (item/amount) have no target value,
     so they are rendered as a direction + quantity + name instead of being
-    dropped.
+    dropped. Purely qualitative changes ("身体结实了几分") carry neither, and
+    fall back to the direction label so the state is still recorded with its
+    evidence instead of disappearing.
     """
     target = delta.get("to")
     if target not in (None, ""):
@@ -1000,6 +1011,8 @@ def state_delta_value(delta: dict) -> str | None:
             str(part) for part in (direction, amount, field)
             if part not in (None, "")
         )
+    if direction:
+        return STATE_DIRECTION_LABELS.get(direction.lower(), direction)
     return None
 
 

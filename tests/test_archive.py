@@ -1911,3 +1911,30 @@ def test_archive_update_can_skip_state_changes(tmp_path) -> None:
     assert not any(key.startswith("杨凌:灵剑") for key in keys)
     db.close()
 
+
+
+def test_state_delta_value_keeps_qualitative_changes() -> None:
+    assert archive.state_delta_value({
+        "entity": "唐三", "field": "身体结实程度", "direction": "increase",
+    }) == "增加"
+    assert archive.state_delta_value({
+        "entity": "唐三", "field": "内力消耗", "direction": "decrease",
+    }) == "减少"
+    assert archive.state_delta_value({
+        "entity": "唐三", "field": "境界", "to": "一环",
+    }) == "一环"
+    assert archive.state_delta_value({"entity": "唐三"}) is None
+
+
+def test_apply_state_deltas_keeps_direction_only_deltas(tmp_path) -> None:
+    db = _db(tmp_path)
+    result = archive.apply_state_deltas(db, "w1", 3, [
+        {"entity": "唐三", "category": "character", "field": "身体结实程度",
+         "direction": "increase", "evidence": "他的身体变得结实了几分"},
+    ])
+    assert result["skipped"] == 0
+    record = archive.list_story_records(db, "w1", layer="canonical")[0]
+    assert record["entry_key"] == "唐三:身体结实程度"
+    assert record["payload"]["value"] == "增加"
+    assert record["payload"]["evidence"] == "他的身体变得结实了几分"
+    db.close()
