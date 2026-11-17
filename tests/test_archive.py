@@ -2228,3 +2228,58 @@ def test_member_split_keeps_parenthetical_groups() -> None:
     ]
     assert archive._split_members("唐门外门弟子,唐昊之子") == ["唐门外门弟子", "唐昊之子"]
 
+
+
+def test_repair_json_text_handles_fences_and_trailing_commas() -> None:
+    raw = '```json\n{"scenes": [1, 2,], "deltas": [],}\n```'
+    assert json.loads(archive_extraction.repair_json_text(raw)) == {
+        "scenes": [1, 2], "deltas": [],
+    }
+    noisy = '好的，结果如下：{"scenes": [{"name": "x"}], "deltas": []} 以上。'
+    assert archive_extraction.parse_unified_output(noisy)["scenes"] == [{"name": "x"}]
+
+
+def test_parse_unified_output_raises_retryable_on_garbage() -> None:
+    with pytest.raises(archive_extraction.ExtractionRetryable):
+        archive_extraction.parse_unified_output("{\"scenes\": [")
+    with pytest.raises(archive_extraction.ExtractionRetryable):
+        archive_extraction.parse_unified_output("[1, 2, 3]")
+
+
+def test_clean_cog_content_strips_repeated_prefixes() -> None:
+    raw = "type:false_belief;content:认定唐三只是蓝银草废武魂"
+    assert archive_extraction.clean_cog_content(raw) == "认定唐三只是蓝银草废武魂"
+    raw2 = "type:known_secret;value:袖箭由铁母制成且唐昊不知情"
+    assert archive_extraction.clean_cog_content(raw2) == "袖箭由铁母制成且唐昊不知情"
+
+
+def test_asset_admission_rejects_everyday_goods() -> None:
+    rows, warnings = archive_extraction.normalize_unified_rows({"deltas": [
+        {"ns": "asset", "sub": "唐三", "key": "白萝卜", "op": "set", "val": "二十斤"},
+        {"ns": "asset", "sub": "唐三", "key": "饮水皮囊", "op": "set", "val": "两个"},
+        {"ns": "asset", "sub": "唐三", "key": "玄天宝录", "op": "set", "val": "典籍"},
+    ]})
+    keys = [row["key"] for row in rows]
+    assert keys == ["玄天宝录"], keys
+    assert any("日常杂物" in warning for warning in warnings)
+
+
+def test_asset_doc_keys_merge_by_core_words() -> None:
+    key, merged = archive.resolve_canonical_key(
+        "asset", "魂力修炼研究手稿", ["魂力修炼研究笔记"],
+    )
+    assert merged is True, (key, merged)
+
+
+def test_status_slot_is_scalar_and_identity_is_capped() -> None:
+    rows, warnings = archive_extraction.normalize_unified_rows({"deltas": [
+        {"ns": "char", "sub": "唐三", "key": "status", "op": "add", "val": "脱力"},
+    ]})
+    assert rows and rows[0]["op"] == "set"
+    members, changes = archive.merge_identity_members(
+        ["唐门弟子", "诺丁学院工读生"],
+        ["工读生（明日入学）", "诺丁初级魂师学院工读生", "七舍舍长"],
+    )
+    assert "诺丁初级魂师学院工读生" in members
+    assert len(members) <= archive.IDENTITY_MEMBER_CAP
+    assert changes

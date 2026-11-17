@@ -1214,7 +1214,8 @@ def apply_archive_changes(
 KEY_MATCH_SUFFIXES = (
     "的秘密", "秘密", "危机", "之行", "事件", "计划", "问题", "约定",
     "悬念", "线", "功法", "魂技", "技能", "手法", "武魂", "之术",
-    "理论", "规则",
+    "理论", "规则", "书籍", "手稿", "笔记", "宝录", "秘籍", "总纲",
+    "图谱", "药典",
 )
 KEY_MATCH_ORDINALS = set("一二三四五六七八九十百千万1234567890前后左右上下初高顶")
 # Namespaces whose keys are free-form phrases and therefore drift across
@@ -1439,7 +1440,7 @@ def _split_members(value: str) -> list[str]:
 
 def apply_canonical_rows(
     db: Any, work_id: str, chapter_index: int, rows: list[dict],
-    *, origin: str = "chapter_unified",
+    *, origin: str = "chapter_unified", allow_stale: bool = False,
 ) -> dict:
     """Write unified five-tuple rows, honouring scalar vs collection slots.
 
@@ -1452,6 +1453,7 @@ def apply_canonical_rows(
     archived = 0
     deleted = 0
     merged = 0
+    stale_skipped = 0
     with db.transaction() as connection:
         for row in rows:
             entry_key = str(row.get("entry_key") or "").strip()
@@ -1473,6 +1475,11 @@ def apply_canonical_rows(
                 existing and existing["chapter_index"] is not None
                 and chapter_index < existing["chapter_index"]
             ):
+                if allow_stale:
+                    # Backfilling an older chapter must not roll newer state
+                    # back; keep the newer value and record the skip.
+                    stale_skipped += 1
+                    continue
                 raise ValueError(
                     f"stale change for {entry_key}: {chapter_index} < "
                     f"{existing['chapter_index']}"
@@ -1549,6 +1556,7 @@ def apply_canonical_rows(
     return {
         "applied": applied, "archived": archived,
         "deleted": deleted, "merged": merged,
+        "stale_skipped": stale_skipped,
     }
 
 
@@ -2970,3 +2978,4 @@ def audit_draft(
                         "detail": f"{unit} 支出 {spend}，当前账面 {balance}",
                     })
     return {"passed": not violations, "violations": violations}
+

@@ -1347,6 +1347,36 @@ VOICEPRINT_STATE_HINTS = (
     "紫极魔瞳", "施放", "运转", "战斗中", "本章", "暂时", "受伤", "立即",
 )
 COG_CHAPTER_LIMIT = 2
+COG_CONTENT_PREFIX = re.compile(
+    r"^\s*(?:type\s*[:=]\s*[a-z_]+\s*[;；,，]?\s*)+", re.IGNORECASE,
+)
+COG_CONTENT_FIELD = re.compile(
+    r"^\s*(?:content|value|text)\s*[:=]\s*", re.IGNORECASE,
+)
+# Everyday goods are not assets: a radish or a water skin is consumable scenery,
+# and recording them turned eighteen of唐三's rows into a pantry inventory.
+ASSET_DENY_KEYWORDS = (
+    "萝卜", "干粮", "食物", "饮水", "水囊", "皮囊", "被褥", "被子", "床",
+    "衣服", "衣物", "鞋", "碗", "锅", "火炉", "木柴", "干柴", "蜡烛",
+    "生铁块", "铁块", "石头", "石块", "木材", "绳索", "包袱",
+)
+ASSET_DENY_MAX_LEN = 8
+
+
+def clean_cog_content(value: str) -> str:
+    """Strip the ``type:...;content:`` prefix the model keeps repeating."""
+    text = COG_CONTENT_PREFIX.sub("", str(value or ""))
+    text = COG_CONTENT_FIELD.sub("", text)
+    return text.strip()
+
+
+def _parse_cog_type(value: str) -> str:
+    """Read the cognition type out of the value, defaulting to a judgment."""
+    fields = _parse_thread_value(value)
+    kind = str(fields.get("type") or "").strip().lower()
+    if kind in {"known_secret", "false_belief", "blind_spot", "judgment"}:
+        return kind
+    return "judgment"
 
 
 def _unified_prompt() -> str:
@@ -1496,6 +1526,13 @@ def normalize_unified_rows(
                     f"deltas[{index}] ability {key} 实为典籍，改写入 asset"
                 )
                 ns = "asset"
+        if ns == "asset" and any(
+            word in key for word in ASSET_DENY_KEYWORDS
+        ):
+            warnings.append(
+                f"deltas[{index}] {key} 属于日常杂物，不入 asset，已跳过"
+            )
+            continue
         allowed_ops = UNIFIED_THREAD_OPS if ns == "thread" else UNIFIED_WRITE_OPS
         if op not in allowed_ops:
             warnings.append(f"deltas[{index}] ns={ns} 不支持 op={op}，已跳过")
@@ -1528,6 +1565,7 @@ def apply_unified_output(
     text: str = "", prompt_name: str = "chapter-unified",
     prompt_version: str = "1", model: str | None = None,
     usage: dict | None = None,
+    allow_stale: bool = False,
 ) -> dict:
     """Apply one unified extraction: scenes, aliases and five-tuple deltas."""
     from . import archive
@@ -1620,8 +1658,8 @@ def apply_unified_output(
         "cognition": [
             {
                 "holder": row["sub"],
-                "type": _parse_thread_value(row["val"]).get("type", "judgment"),
-                "content": row["val"],
+                "type": _parse_cog_type(row["val"]),
+                "content": clean_cog_content(row["val"]),
                 "audience": [row["sub"]],
                 "evidence": row["ev"],
             }
@@ -1694,7 +1732,7 @@ def apply_unified_output(
         payload = {
             "subject": row["sub"],
             "predicate": row["key"],
-            "value": row["val"],
+            "value": clean_cog_content(row["val"]) if row["ns"] == "cog" else row["val"],
             "evidence": row["ev"],
             "ns": row["ns"],
         }
@@ -1711,7 +1749,7 @@ def apply_unified_output(
             "module": row["ns"],
             "info_type": "dynamic" if row["ns"] in {"char", "ability", "asset", "rel"} else "rule",
             "op": "upsert",
-            "value": row["val"],
+            "value": clean_cog_content(row["val"]) if row["ns"] == "cog" else row["val"],
             "evidence": row["ev"],
             "payload": payload,
             "_unified": row,
@@ -1720,6 +1758,7 @@ def apply_unified_output(
     if changes:
         applied = archive.apply_canonical_rows(
             db, work_id, chapter_index, changes, origin="chapter_unified",
+            allow_stale=allow_stale,
         )
     return {
         "valid": bool(scenes),
@@ -2050,6 +2089,7 @@ async def extract_unified_with_openai(
     reasoning_effort: str | None = None,
     max_tokens: int | None = None,
     usage: dict | None = None,
+    temperature: float = 0.0,
 ) -> dict:
     """One call per chapter: scenes, aliases and five-tuple deltas together."""
     url = base_url.rstrip("/") + "/chat/completions"
@@ -2067,7 +2107,7 @@ async def extract_unified_with_openai(
     options = {
         "model": model,
         "messages": _merge_system(messages),
-        "temperature": 0,
+        "temperature": temperature,
         "response_format": {"type": "json_object"},
         **llm_request_options(
             reasoning_effort=reasoning_effort, max_tokens=max_tokens,
@@ -2084,20 +2124,50 @@ async def extract_unified_with_openai(
     return parse_unified_output(content)
 
 
-def parse_unified_output(text: str) -> dict:
-    cleaned = text.strip()
+class ExtractionRetryable(Exception):
+    """Model output was unusable (bad JSON or empty result) but retrying may help."""
+
+
+JSON_REPAIR_TRAILING_COMMA = re.compile(r",\s*([}\]])")
+
+
+def repair_json_text(text: str) -> str:
+    """Best-effort repair before parsing: fences, prose padding, trailing commas."""
+    cleaned = str(text or "").strip()
     if cleaned.startswith("```"):
         cleaned = cleaned.strip("`")
-        cleaned = cleaned[cleaned.find("{"): cleaned.rfind("}") + 1]
+        if cleaned.lower().startswith("json"):
+            cleaned = cleaned[4:]
+        cleaned = cleaned.strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start >= 0 and end > start:
+        cleaned = cleaned[start: end + 1]
+    cleaned = JSON_REPAIR_TRAILING_COMMA.sub(r"\1", cleaned)
+    return cleaned.replace("\u00a0", " ")
+
+
+def parse_unified_output(text: str) -> dict:
+    cleaned = str(text or "").strip()
     try:
         data = json.loads(cleaned)
     except json.JSONDecodeError:
         start = cleaned.find("{")
-        if start < 0:
-            raise
-        data, _ = json.JSONDecoder().raw_decode(cleaned[start:])
+        data = None
+        if start >= 0:
+            try:
+                data, _ = json.JSONDecoder().raw_decode(cleaned[start:])
+            except (ValueError, json.JSONDecodeError):
+                data = None
+        if data is None:
+            try:
+                data = json.loads(repair_json_text(cleaned))
+            except json.JSONDecodeError as exc:
+                raise ExtractionRetryable(
+                    f"unified output is not valid JSON: {exc}"
+                ) from exc
     if not isinstance(data, dict):
-        raise ValueError("unified output must be an object")
+        raise ExtractionRetryable("unified output must be an object")
     return data
 
 
@@ -2297,3 +2367,6 @@ async def extract_storyline_network_with_openai(
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"]
     return parse_storyline_network_output(content)
+
+
+

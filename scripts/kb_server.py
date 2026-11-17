@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import httpx
 import contextlib
 import hmac
 import importlib.util
@@ -247,6 +248,267 @@ def _canonical_markdown(records: list[dict]) -> str:
         lines.append(f"### 模块 {module}")
         lines.extend(groups[module])
     return "\n".join(lines)
+
+
+CONTEXT_FUNNEL_MAX_CHARS = 7_000
+CONTEXT_RECENT_WINDOW = 12
+CONTEXT_RESOLVED_GRACE = 3
+CONTEXT_HOT_COG_LIMIT = 6
+
+
+def _split_names(value: Any) -> list[str]:
+    parts: list[str] = []
+    for chunk in str(value or "").replace("，", ",").replace("、", ",").split(","):
+        chunk = chunk.strip()
+        if chunk:
+            parts.append(chunk)
+    return parts
+
+
+class ContextFunnel:
+    """Hot / Warm / Cold trim so context stays bounded as the book grows.
+
+    Hot: protagonist plus every character seen in the last twelve chapters or
+    named by an open thread, with the full panel. Warm: everyone else folded to
+    one line, plus the shared rule list. Cold: resolved threads (only the last
+    few) and consumed assets are dropped entirely.
+    """
+
+    def __init__(self, db: Any, work_id: str, chapter_index: int, *,
+                 protagonist: str | None, max_chars: int) -> None:
+        self.db = db
+        self.work_id = work_id
+        self.chapter_index = chapter_index
+        self.protagonist = protagonist
+        self.max_chars = max_chars
+        rows = archive.list_story_records(
+            db, work_id, layer="canonical",
+            at_chapter=chapter_index, status="active",
+        )
+        self.by_ns: dict[str, list[dict]] = {}
+        for record in rows:
+            payload = record.get("payload") or {}
+            ns = str(payload.get("ns") or "fact")
+            self.by_ns.setdefault(ns, []).append(record)
+
+    def _subjects(self, ns: str) -> dict[str, list[dict]]:
+        grouped: dict[str, list[dict]] = {}
+        for record in self.by_ns.get(ns, []):
+            subject = str((record.get("payload") or {}).get("subject") or "")
+            if subject:
+                grouped.setdefault(subject, []).append(record)
+        return grouped
+
+    def active_people(self) -> set[str]:
+        names: set[str] = set()
+        cutoff = self.chapter_index - CONTEXT_RECENT_WINDOW
+        try:
+            scenes = archive.list_scene_records(
+                self.db, self.work_id, max_chapter=self.chapter_index, limit=10000,
+            )
+        except Exception:  # noqa: BLE001 - funnel must never break the request
+            scenes = []
+        for scene in scenes:
+            if int(scene.get("chapter") or 0) >= cutoff:
+                names.update(scene.get("participants") or [])
+        for record in self.open_threads():
+            names.update(_split_names((record.get("payload") or {}).get("who")))
+        return names
+
+    def open_threads(self) -> list[dict]:
+        return [
+            record for record in self.by_ns.get("thread", [])
+            if str((record.get("payload") or {}).get("status") or "").lower()
+            in {"open", "progressing", "blocked"}
+        ]
+
+    def resolved_threads(self) -> list[dict]:
+        return [
+            record for record in self.by_ns.get("thread", [])
+            if str((record.get("payload") or {}).get("status") or "").lower()
+            == "resolved"
+        ]
+
+    def render(self) -> dict:
+        chars = self._subjects("char")
+        abilities = self._subjects("ability")
+        assets = self._subjects("asset")
+        rels = self.by_ns.get("rel", [])
+        cogs = self.by_ns.get("cog", [])
+        active = self.active_people()
+        hot = {name for name in chars if name in active}
+        if self.protagonist and self.protagonist in chars:
+            hot.add(self.protagonist)
+        warm = sorted(set(chars) - hot)
+
+        sections: list[dict] = []
+        hot_lines: list[str] = []
+        for name in sorted(hot, key=lambda item: (item != self.protagonist, item)):
+            hot_lines.extend(self._character_block(
+                name, chars[name], abilities.get(name, []),
+                assets.get(name, []), rels, cogs,
+            ))
+        hot_lines.extend(self._thread_lines(self.open_threads(), "活跃线索"))
+        hot_lines.extend(self._map_lines())
+        sections.append({
+            "name": "hot", "label": "热度层：主角与近 12 章活跃角色",
+            "text": "\n".join(hot_lines), "chars": len("\n".join(hot_lines)),
+        })
+
+        warm_lines = [
+            f"- {name}｜{self._one_line_identity(chars[name])}"
+            for name in warm
+        ]
+        warm_lines.extend(self._rule_lines())
+        warm_text = "\n".join(warm_lines)
+        sections.append({
+            "name": "warm", "label": "折叠层：久未出场角色与通用规则",
+            "text": warm_text, "chars": len(warm_text),
+        })
+
+        recent_resolved = [
+            record for record in self.resolved_threads()
+            if int(record.get("chapter_index") or 0)
+            >= self.chapter_index - CONTEXT_RESOLVED_GRACE
+        ]
+        cold_lines = [self._thread_line(record) + "（已结线）" for record in recent_resolved]
+        cold_text = "\n".join(cold_lines)
+        sections.append({
+            "name": "cold", "label": "近 3 章刚结线的结论",
+            "text": cold_text, "chars": len(cold_text),
+        })
+
+        budget = self.max_chars
+        kept: list[str] = []
+        used = 0
+        truncated = False
+        for section in sections:
+            if used + section["chars"] <= budget:
+                kept.append(f"## {section['label']}\n{section['text']}")
+                used += section["chars"]
+                continue
+            remain = budget - used
+            if remain > 200:
+                kept.append(f"## {section['label']}\n{section['text'][:remain]}")
+                used = budget
+            truncated = True
+            break
+        return {
+            "markdown": "\n\n".join(kept),
+            "chars": used,
+            "truncated": truncated,
+            "sections": [
+                {key: section[key] for key in ("name", "label", "chars")}
+                for section in sections
+            ],
+            "hot_people": sorted(hot),
+            "warm_people": warm,
+            "dropped": {
+                "resolved_threads": len(self.resolved_threads()) - len(recent_resolved),
+                "consumed_assets": self._consumed_assets(),
+            },
+        }
+
+    def _character_block(
+        self, name: str, char_rows: list[dict], ability_rows: list[dict],
+        asset_rows: list[dict], rels: list[dict], cogs: list[dict],
+    ) -> list[str]:
+        lines = [f"### {name}"]
+        for record in char_rows:
+            payload = record.get("payload") or {}
+            slot = str(payload.get("predicate") or "")
+            value = str(payload.get("value") or "")
+            if value:
+                lines.append(f"- {slot}：{value}")
+        if ability_rows:
+            lines.append(
+                "- 能力：" + "；".join(
+                    f"{str((record.get('payload') or {}).get('predicate') or '')}"
+                    f"={str((record.get('payload') or {}).get('value') or '')}"
+                    for record in ability_rows
+                )
+            )
+        if asset_rows:
+            lines.append(
+                "- 资产：" + "；".join(
+                    f"{str((record.get('payload') or {}).get('predicate') or '')}"
+                    f"={str((record.get('payload') or {}).get('value') or '')}"
+                    for record in asset_rows
+                )
+            )
+        for record in rels:
+            payload = record.get("payload") or {}
+            if str(payload.get("subject") or "") != name:
+                continue
+            lines.append(f"- 关系→{payload.get('predicate')}：{payload.get('value')}")
+        subject_cogs = [
+            record for record in cogs
+            if str((record.get("payload") or {}).get("subject") or "") == name
+        ]
+        subject_cogs.sort(
+            key=lambda record: int(record.get("chapter_index") or 0), reverse=True,
+        )
+        for record in subject_cogs[:CONTEXT_HOT_COG_LIMIT]:
+            payload = record.get("payload") or {}
+            lines.append(f"- 认知·{payload.get('predicate')}：{payload.get('value')}")
+        return lines
+
+    def _one_line_identity(self, char_rows: list[dict]) -> str:
+        parts: list[str] = []
+        for record in char_rows:
+            payload = record.get("payload") or {}
+            if str(payload.get("predicate") or "") in {"identity", "realm_power"}:
+                parts.append(str(payload.get("value") or ""))
+        last_chapter = max(
+            (int(record.get("chapter_index") or 0) for record in char_rows), default=0,
+        )
+        summary = "｜".join(part for part in parts if part) or "无面板"
+        return f"{summary}（最后出场 ch{last_chapter}）"
+
+    def _thread_lines(self, records: list[dict], label: str) -> list[str]:
+        if not records:
+            return []
+        return [f"- {label}：" + self._thread_line(record) for record in records]
+
+    def _thread_line(self, record: dict) -> str:
+        payload = record.get("payload") or {}
+        return (
+            f"{payload.get('predicate')}（{payload.get('status')}）"
+            f"：{str(payload.get('value') or '')[:120]}"
+        )
+
+    def _map_lines(self) -> list[str]:
+        rows = sorted(
+            self.by_ns.get("map", []),
+            key=lambda record: int(record.get("chapter_index") or 0),
+            reverse=True,
+        )
+        return [
+            f"- 地图·{str((record.get('payload') or {}).get('predicate') or '')}"
+            f"：{str((record.get('payload') or {}).get('value') or '')[:120]}"
+            for record in rows[:3]
+        ]
+
+    def _rule_lines(self) -> list[str]:
+        rows = sorted(
+            self.by_ns.get("rule", []),
+            key=lambda record: int(record.get("chapter_index") or 0),
+            reverse=True,
+        )
+        return [
+            f"- 规则·{str((record.get('payload') or {}).get('predicate') or '')}"
+            f"：{str((record.get('payload') or {}).get('value') or '')[:80]}"
+            for record in rows
+        ]
+
+    def _consumed_assets(self) -> int:
+        count = 0
+        for record in self.by_ns.get("asset", []):
+            payload = record.get("payload") or {}
+            value = str(payload.get("value") or "")
+            if any(word in value for word in ("用尽", "耗尽", "已消耗", "全部用掉")):
+                count += 1
+        return count
 
 
 class KnowledgeServer:
@@ -1122,6 +1384,7 @@ class KnowledgeServer:
 
     def context(
         self, work: str | None, chapter: int | None, max_chars: int = 60_000,
+        *, funnel: bool = True,
     ) -> dict:
         row = self.resolve_work(work)
         chapter_index = (
@@ -1132,17 +1395,37 @@ class KnowledgeServer:
         profile = archive.get_work_profile(self.db, row["id"])
         read_layer = str(profile.get("read_layer") or "evidence")
         candidates: list[tuple[str, str, dict | None, str]] = []
+        funnel_report: dict | None = None
 
         if read_layer == "canonical":
-            canonical = archive.list_story_records(
-                self.db, row["id"], layer="canonical",
-                at_chapter=chapter_index, status="active",
-            )
-            canonical_text = _canonical_markdown(canonical)
-            if canonical_text:
-                candidates.append((
-                    "canonical_archive", "当前档案", None, canonical_text,
-                ))
+            if funnel:
+                funnel_report = ContextFunnel(
+                    self.db, row["id"], chapter_index,
+                    protagonist=(
+                        str(profile.get("protagonist_name") or "")
+                        or self.protagonist or None
+                    ),
+                    max_chars=min(CONTEXT_FUNNEL_MAX_CHARS, max_chars),
+                ).render()
+                # Legacy archives have no namespace on their rows, so the funnel
+                # would render empty headers; fall back to the flat dump there.
+                if not funnel_report["hot_people"]:
+                    funnel_report = None
+                elif funnel_report["markdown"].strip():
+                    candidates.append((
+                        "canonical_funnel", "分热度档案",
+                        None, funnel_report["markdown"],
+                    ))
+            if not funnel_report:
+                canonical = archive.list_story_records(
+                    self.db, row["id"], layer="canonical",
+                    at_chapter=chapter_index, status="active",
+                )
+                canonical_text = _canonical_markdown(canonical)
+                if canonical_text:
+                    candidates.append((
+                        "canonical_archive", "当前档案", None, canonical_text,
+                    ))
         else:
             long_doc = archive.get_document(
                 self.db, row["id"], "long_term_archive", "main", status="active",
@@ -1236,6 +1519,7 @@ class KnowledgeServer:
             "truncated": truncated,
             "sections": sections,
             "markdown": "\n\n".join(section["content"] for section in sections),
+            "funnel": funnel_report,
         }
 
     def audit(self, work: str | None, *, llm: bool = False) -> dict:
@@ -1849,6 +2133,19 @@ class KnowledgeServer:
             **results[-1],
         }
 
+    def _is_backfill(self, work_id: str, chapter_index: int) -> bool:
+        """True when this chapter is older than what canonical already holds."""
+        with self.db.connection() as connection:
+            row = connection.execute(
+                """
+                SELECT MAX(chapter_index) FROM kb_story_record
+                WHERE work_id=? AND layer='canonical'
+                """,
+                (work_id,),
+            ).fetchone()
+        latest = int(row[0]) if row and row[0] is not None else 0
+        return chapter_index < latest
+
     def _chapter_inputs(
         self, knowledge: Any, row: dict, ids: list[str], *,
         with_memory: bool = False,
@@ -1905,19 +2202,43 @@ class KnowledgeServer:
                         registry = archive_extraction.build_unified_registry(
                             self.db, row["id"], protagonist=self.protagonist or None,
                         )
-                        output = await archive_extraction.extract_unified_with_openai(
-                            chapter["text"], chapter["chapter_index"],
-                            base_url=self.llm_base_url,
-                            api_key=self.llm_api_key,
-                            model=self.llm_model,
-                            registry=registry,
-                            reasoning_effort=self.llm_reasoning_effort,
-                            max_tokens=self.llm_max_tokens,
-                            usage=usage,
+                        attempts = max(1, self.memory_retries + 1)
+                        last_error = "unknown"
+                        for attempt in range(attempts):
+                            try:
+                                output = await archive_extraction.extract_unified_with_openai(
+                                    chapter["text"], chapter["chapter_index"],
+                                    base_url=self.llm_base_url,
+                                    api_key=self.llm_api_key,
+                                    model=self.llm_model,
+                                    registry=registry,
+                                    reasoning_effort=self.llm_reasoning_effort,
+                                    max_tokens=self.llm_max_tokens,
+                                    usage=usage,
+                                    # A clean run is deterministic; a retry after
+                                    # unusable output perturbs sampling a little.
+                                    temperature=0.0 if attempt == 0 else 0.2,
+                                )
+                                if not (output.get("scenes") or []):
+                                    raise archive_extraction.ExtractionRetryable(
+                                        "模型返回 0 个场景（空转）"
+                                    )
+                                return {
+                                    "output": output, "usage": usage,
+                                    "kind": "unified", "attempts": attempt + 1,
+                                }
+                            except (
+                                archive_extraction.ExtractionRetryable,
+                                httpx.HTTPError,
+                            ) as exc:
+                                last_error = f"{type(exc).__name__}: {exc}"
+                                if attempt + 1 >= attempts:
+                                    break
+                                await asyncio.sleep(1.0 * (attempt + 1))
+                        raise RuntimeError(
+                            f"chapter {chapter['chapter_index']} extraction failed "
+                            f"after {attempts} attempts: {last_error}"
                         )
-                        return {
-                            "output": output, "usage": usage, "kind": "unified",
-                        }
                     output = await archive_extraction.extract_chapter_memory_with_openai(
                         chapter["text"], chapter["chapter_index"],
                         base_url=self.llm_base_url,
@@ -1953,6 +2274,9 @@ class KnowledgeServer:
                                 prompt_version="1",
                                 model=self.llm_model,
                                 usage=payload["usage"],
+                                allow_stale=self._is_backfill(
+                                    row["id"], chapter_index,
+                                ),
                             )
                         else:
                             applied = archive_extraction.apply_chapter_memory_output(
@@ -2006,6 +2330,15 @@ class KnowledgeServer:
             return {
                 "status": status, "mode": "chapter_memory",
                 "chapters": results, "failed": len(failed),
+                # Explicit list so a lost chapter is never silent: rerun it with
+                # POST /api/parse?mode=chapter_memory and this chapter's source_id.
+                "failed_chapters": [
+                    {
+                        "chapter_index": item["chapter_index"],
+                        "error": item.get("error"),
+                    }
+                    for item in failed
+                ],
                 "concurrency": self.memory_concurrency,
             }
         except Exception as exc:  # noqa: BLE001 - surface on the job
@@ -2372,10 +2705,12 @@ def handler_for(server: KnowledgeServer):
                 if parsed.path == "/api/context":
                     chapter = params.get("chapter")
                     max_chars = params.get("max_chars")
+                    funnel = (params.get("funnel") or "1").strip() not in {"0", "false", "False"}
                     self._json(server.context(
                         params.get("work"),
                         int(chapter) if chapter else None,
                         int(max_chars) if max_chars else 60_000,
+                        funnel=funnel,
                     ))
                     return
                 if parsed.path == "/api/sources":
@@ -2598,3 +2933,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+
