@@ -1362,3 +1362,68 @@ archive_update  50 × 27–50s     ≈ 22–40 分钟（档案变长，单章递
 ```
 
 并发已经把 `chapter_memory` 压到可忽略；要把 50 章压进 10 分钟以内，只能动 `archive_update` 的形态。
+
+---
+
+## 25. 状态代码化实测（2026-11-17）
+
+### 25.1 做法
+
+```text
+chapter_memory.state_deltas -> 代码直接写 canonical + kb_archive_change
+  0 次模型调用
+  开关 FXI_KB_STATE_CANONICAL=1
+  同一开关下 archive_update 的状态类 changes 被丢弃（代码已写，不重复）
+```
+
+### 25.2 十日终焉 10 章对照
+
+```text
+                chapter_memory  archive_update   合计      canonical  changes  reconcile
+FULL（现状）        29.7s          361.1s       390.8s        62        71      100%
+CODE（状态代码化）   28.2s            —           28.2s        22        22      100%
+```
+
+```text
+耗时          390.8s -> 28.2s   （-93%，因为整段 archive_update 被跳过）
+state_deltas  25 条 -> 22 条（两轮抽取波动），CODE 臂 22/22 全部写入，skipped 0
+reconcile     两臂都是 10/10 = 100%
+```
+
+### 25.3 关键发现：key 命名会漂移
+
+两臂只重合 6 条 key，同一事实写法不同：
+
+```text
+CODE（来自 state_delta 原字段）        FULL（模型润色后）
+众人:对李尚武的信任                    众人:对李尚武怀疑
+乔家劲:齐夏对乔家劲的评价               乔家劲:对李尚武态度
+健硕的年轻男人:与白大褂的信任           健硕年轻男人:与白大褂的信任
+```
+
+说明两件事：
+
+1. **代码路径的 key 更稳定**（直接来自结构化字段，不会换写法），这正是"自由谓词"问题的解法
+2. **但切换会造成 key 漂移**：已按模型 key 入库的旧作品需要一次重放/迁移，否则新旧数据不衔接
+
+### 25.4 代码路径缺少的部分
+
+```text
+FULL 62 条 - CODE 22 条 = 40 条非状态条目
+  规则（中场休息规则、触发与效果）
+  伏笔（二百万元诈骗案关联）
+  身份宣称（人羊:称谓与目的）
+  态度/信任类认知条目
+```
+
+这些必须由「每 10 章批量叙事」补齐，不能靠状态代码化。所以两条要一起上，不能只做一条。
+
+### 25.5 value 质量
+
+```text
+character: 唐三:境界 = 一环           （state_delta.to，短但准确）
+item:      唐三:灵剑 = add 1 灵剑     （direction + quantity + item）
+debt:      小舞:欠唐三 = increase 3   （无 field 的三角色场景，代码补出「欠X」谓词）
+```
+
+比模型长句短，但 key 稳定、可对账；需要细节时配合 evidence 字段回原文。

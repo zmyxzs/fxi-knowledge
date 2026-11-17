@@ -284,6 +284,12 @@ class KnowledgeServer:
         self.llm_max_tokens = (
             int(raw_max_tokens) if raw_max_tokens not in (None, "") else None
         )
+        # State changes already exist as structured data in chapter_memory, so
+        # they can be written into canonical by code instead of asking a model
+        # to point at their index. Off by default until a run has been compared.
+        self.state_to_canonical = (
+            os.environ.get("FXI_KB_STATE_CANONICAL") or "0"
+        ).strip() not in {"0", "", "false", "False"}
         self.jobs: dict[str, dict] = self._load_jobs()
         self.db = Database(database)
         self.db.initialize()
@@ -1717,6 +1723,7 @@ class KnowledgeServer:
                     previous_archive=previous_archive,
                     model=self.llm_model,
                     usage=usage,
+                    skip_state_changes=self.state_to_canonical,
                 )
                 results.append({
                     "chapter_index": chapter["chapter_index"], **result,
@@ -1834,6 +1841,7 @@ class KnowledgeServer:
                         prompt_version="4",
                         model=self.llm_model,
                         usage=payload["usage"],
+                        state_to_canonical=self.state_to_canonical,
                     )
                 except Exception as exc:  # noqa: BLE001 - keep the batch alive
                     results.append({

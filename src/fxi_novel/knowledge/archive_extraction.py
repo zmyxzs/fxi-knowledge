@@ -1209,6 +1209,7 @@ def apply_chapter_memory_output(
     text: str, prompt_name: str = "chapter-memory",
     prompt_version: str = "4", model: str | None = None,
     usage: dict | None = None,
+    state_to_canonical: bool = False,
 ) -> dict:
     from . import archive
 
@@ -1231,6 +1232,7 @@ def apply_chapter_memory_output(
     )
     projection = {"scene": 0, "cognition": 0, "thread": 0, "state_delta": 0}
     projection_error = None
+    canonical_state = None
     if not issues:
         try:
             projection = _project_chapter_memory(
@@ -1242,6 +1244,14 @@ def apply_chapter_memory_output(
             archive.set_document_projection(
                 db, document["id"], "failed", projection_error,
             )
+        if state_to_canonical and projection_error is None:
+            try:
+                canonical_state = archive.apply_state_deltas(
+                    db, work_id, chapter_index,
+                    normalized.get("state_deltas") or [],
+                )
+            except Exception as exc:  # noqa: BLE001 - keep the chapter alive
+                warnings.append(f"状态代码写入失败：{type(exc).__name__}: {exc}")
         document = archive.get_document(
             db, work_id, "chapter_memory", f"chapter:{chapter_index}",
             version=document["version"],
@@ -1258,6 +1268,7 @@ def apply_chapter_memory_output(
         "cognition": len(normalized.get("cognition") or []),
         "state_deltas": len(normalized.get("state_deltas") or []),
         "unresolved": len(normalized.get("unresolved") or []),
+        "canonical_state": canonical_state,
     }
 
 
@@ -1447,6 +1458,7 @@ def apply_archive_update(
     prompt_name: str = "archive-update",
     prompt_version: str = "2", model: str | None = None,
     usage: dict | None = None,
+    skip_state_changes: bool = False,
 ) -> dict:
     from . import archive
 
@@ -1454,6 +1466,19 @@ def apply_archive_update(
     warnings = archive_update_warnings(output, previous_archive)
     changes = output.get("changes") or []
     chapter_index = max(source_chapters or [0])
+    if skip_state_changes:
+        state_only = [
+            change for change in changes
+            if isinstance(change, dict) and change.get("source_delta") is not None
+        ]
+        if state_only:
+            warnings.append(
+                f"{len(state_only)} 条状态 changes 已由代码写入 canonical，模型输出忽略"
+            )
+        changes = [
+            change for change in changes
+            if not (isinstance(change, dict) and change.get("source_delta") is not None)
+        ]
     memory = archive.get_document(
         db, work_id, "chapter_memory",
         f"chapter:{chapter_index}", status="active",

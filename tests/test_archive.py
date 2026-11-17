@@ -1842,3 +1842,72 @@ def test_archive_update_rejects_output_without_draft_and_changes() -> None:
         archive_extraction.parse_archive_update_output(
             '{"draft": "", "archive": "", "changes": []}'
         )
+
+
+def test_apply_state_deltas_writes_canonical_without_model(tmp_path) -> None:
+    db = _db(tmp_path)
+    deltas = [
+        {"entity": "唐三", "category": "character", "field": "境界",
+         "direction": "set", "to": "一环", "evidence": "突破第一重"},
+        {"entity": "唐三", "category": "item", "item": "灵剑",
+         "direction": "add", "quantity": 1, "evidence": "得到灵剑"},
+        {"entity": "小舞", "category": "debt", "creditor": "唐三",
+         "direction": "increase", "amount": 3, "evidence": "欠三枚金币"},
+        {"category": "character", "field": "无主体", "to": "x"},
+    ]
+    result = archive.apply_state_deltas(db, "w1", 1, deltas)
+    assert result["changes"] == 3
+    assert result["applied"] == 3
+    assert result["skipped"] == 1
+    records = archive.list_story_records(db, "w1", layer="canonical")
+    keys = {record["entry_key"]: record for record in records}
+    assert keys["唐三:境界"]["payload"]["value"] == "一环"
+    assert keys["唐三:灵剑"]["payload"]["value"] == "add 1 灵剑"
+    assert keys["小舞:欠唐三"]["payload"]["value"] == "increase 3"
+    # Re-applying the same chapter is an upsert, not a duplicate row.
+    archive.apply_state_deltas(db, "w1", 1, deltas)
+    assert len(archive.list_story_records(db, "w1", layer="canonical")) == 3
+    assert archive.find_canonical_duplicates(db, "w1") == []
+    db.close()
+
+
+def test_chapter_memory_can_write_state_straight_to_canonical(tmp_path) -> None:
+    db = _db(tmp_path)
+    result = archive_extraction.apply_chapter_memory_output(
+        db, "w1", 1, _chapter_memory_output(),
+        text=CHAPTER_MEMORY_TEXT, state_to_canonical=True,
+    )
+    assert result["valid"] is True
+    assert result["canonical_state"]["applied"] >= 1
+    canonical = archive.list_story_records(db, "w1", layer="canonical")
+    assert any(record["entry_key"] == "杨凌:灵剑" for record in canonical)
+    db.close()
+
+
+def test_archive_update_can_skip_state_changes(tmp_path) -> None:
+    db = _db(tmp_path)
+    archive_extraction.apply_chapter_memory_output(
+        db, "w1", 1, _chapter_memory_output(), text=CHAPTER_MEMORY_TEXT,
+    )
+    output = _archive_update_output()
+    output["changes"] = [
+        {"source_delta": 0, "op": "upsert", "value": "已由代码写入"},
+        {"entry_key": "杨凌:师门", "module": "六", "info_type": "history",
+         "op": "upsert", "subject": "杨凌", "predicate": "师门",
+         "value": "青云山", "evidence": "赵洵收他为徒"},
+    ]
+    result = archive_extraction.apply_archive_update(
+        db, "w1", output, source_chapters=[1], previous_archive="（无原档案）",
+        skip_state_changes=True,
+    )
+    assert result["valid"] is True
+    assert result["changes_applied"]["applied"] == 1
+    assert any("状态 changes 已由代码写入" in warning for warning in result["warnings"])
+    keys = {
+        record["entry_key"]
+        for record in archive.list_story_records(db, "w1", layer="canonical")
+    }
+    assert "杨凌:师门" in keys
+    assert not any(key.startswith("杨凌:灵剑") for key in keys)
+    db.close()
+

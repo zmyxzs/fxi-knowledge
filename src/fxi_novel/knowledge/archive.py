@@ -975,6 +975,83 @@ def split_entry_key(entry_key: str, module: str = "") -> tuple[str, str]:
     return subject, predicate
 
 
+def state_delta_value(delta: dict) -> str | None:
+    """Readable canonical value for one chapter_memory state delta.
+
+    ``to`` wins when present; ledger deltas (item/amount) have no target value,
+    so they are rendered as a direction + quantity + name instead of being
+    dropped.
+    """
+    target = delta.get("to")
+    if target not in (None, ""):
+        return str(target)
+    item = str(delta.get("item") or "").strip()
+    direction = str(delta.get("direction") or "").strip()
+    if item:
+        quantity = delta.get("quantity")
+        return " ".join(
+            str(part) for part in (direction, quantity, item)
+            if part not in (None, "")
+        )
+    amount = delta.get("amount")
+    if amount is not None:
+        field = str(delta.get("field") or "").strip()
+        return " ".join(
+            str(part) for part in (direction, amount, field)
+            if part not in (None, "")
+        )
+    return None
+
+
+def apply_state_deltas(
+    db: Any, work_id: str, chapter_index: int, state_deltas: list | None,
+    *, origin: str = "chapter_memory",
+) -> dict:
+    """Write chapter_memory state deltas into canonical without any model call."""
+    changes: list[dict] = []
+    skipped = 0
+    for delta in state_deltas or []:
+        if not isinstance(delta, dict):
+            skipped += 1
+            continue
+        subject = str(delta.get("entity") or delta.get("subject") or "").strip()
+        creditor = str(delta.get("creditor") or "").strip()
+        predicate = str(
+            delta.get("field") or delta.get("item")
+            or (f"欠{creditor}" if creditor else "")
+            or delta.get("target") or ""
+        ).strip()
+        value = state_delta_value(delta)
+        if not (subject and predicate) or value is None:
+            skipped += 1
+            continue
+        changes.append({
+            # The key is built here rather than from source_delta so ledger and
+            # debt deltas (which have no ``field``) get a meaningful predicate.
+            "entry_key": canonical_entry_key(subject, predicate),
+            "subject": subject,
+            "predicate": predicate,
+            "category": "fact",
+            "info_type": "dynamic",
+            "op": "upsert",
+            "value": value,
+            "evidence": delta.get("evidence"),
+            "payload": {
+                "subject": subject,
+                "predicate": predicate,
+                "value": value,
+                "evidence": delta.get("evidence"),
+                "delta_category": delta.get("category"),
+            },
+        })
+    applied = {"applied": 0, "archived": 0, "deleted": 0}
+    if changes:
+        applied = apply_archive_changes(
+            db, work_id, chapter_index, changes, origin=origin,
+        )
+    return {**applied, "skipped": skipped, "changes": len(changes)}
+
+
 def apply_archive_changes(
     db: Any, work_id: str, chapter_index: int, changes: list[dict],
     *, origin: str = "archive_update",
