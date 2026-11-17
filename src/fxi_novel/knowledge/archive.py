@@ -1211,6 +1211,123 @@ def apply_archive_changes(
     return {"applied": applied, "archived": archived, "deleted": deleted}
 
 
+def apply_canonical_rows(
+    db: Any, work_id: str, chapter_index: int, rows: list[dict],
+    *, origin: str = "chapter_unified",
+) -> dict:
+    """Write unified five-tuple rows, honouring scalar vs collection slots.
+
+    A collection slot (identity/status) keeps its members in the payload as a
+    list: ``add`` unions, ``remove`` subtracts, and only an explicit ``set``
+    replaces the whole set — so a character changing school does not erase the
+    identity written twenty chapters earlier.
+    """
+    applied = 0
+    archived = 0
+    deleted = 0
+    merged = 0
+    with db.transaction() as connection:
+        for row in rows:
+            entry_key = str(row.get("entry_key") or "").strip()
+            if not entry_key:
+                raise ValueError("entry_key is required")
+            unified = row.get("_unified") or {}
+            ns = str(unified.get("ns") or "")
+            op = str(unified.get("op") or "set")
+            payload = dict(row.get("payload") or {})
+            existing = connection.execute(
+                """
+                SELECT * FROM kb_story_record
+                WHERE work_id=? AND layer='canonical' AND entry_key=?
+                """,
+                (work_id, entry_key),
+            ).fetchone()
+            before = json.loads(existing["payload_json"]) if existing else None
+            if (
+                existing and existing["chapter_index"] is not None
+                and chapter_index < existing["chapter_index"]
+            ):
+                raise ValueError(
+                    f"stale change for {entry_key}: {chapter_index} < "
+                    f"{existing['chapter_index']}"
+                )
+            collection = ns == "char" and op in {"add", "remove"}
+            if collection:
+                members = list((before or {}).get("members") or [])
+                value = str(unified.get("val") or "").strip()
+                for part in value.replace("、", ",").replace("，", ",").split(","):
+                    part = part.strip()
+                    if not part:
+                        continue
+                    if op == "add" and part not in members:
+                        members.append(part)
+                    elif op == "remove" and part in members:
+                        members.remove(part)
+                if not members:
+                    # Nothing left to keep: drop the row rather than store [].
+                    if existing is not None:
+                        connection.execute(
+                            "DELETE FROM kb_story_record WHERE id=?", (existing["id"],),
+                        )
+                        deleted += int(ns == "char")
+                    continue
+                payload["members"] = members
+                payload["value"] = "、".join(members)
+                merged += 1
+            if existing is None:
+                connection.execute(
+                    """
+                    INSERT INTO kb_story_record(
+                        id, work_id, chapter_index, category, payload_json,
+                        entry_key, layer, module, info_type, origin,
+                        revision, status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'canonical', ?, ?, ?, 1, 'active', ?)
+                    """,
+                    (
+                        uuid.uuid4().hex, work_id, chapter_index,
+                        str(row.get("category") or "fact"),
+                        json.dumps(payload, ensure_ascii=False), entry_key,
+                        row.get("module"), str(row.get("info_type") or "dynamic"),
+                        origin, _now(),
+                    ),
+                )
+            else:
+                connection.execute(
+                    """
+                    UPDATE kb_story_record
+                    SET payload_json=?, chapter_index=?, category=?, info_type=?,
+                        origin=?, revision=revision+1, status='active'
+                    WHERE id=?
+                    """,
+                    (
+                        json.dumps(payload, ensure_ascii=False), chapter_index,
+                        str(row.get("category") or existing["category"]),
+                        str(row.get("info_type") or existing["info_type"] or "dynamic"),
+                        origin, existing["id"],
+                    ),
+                )
+            connection.execute(
+                """
+                INSERT INTO kb_archive_change(
+                    id, work_id, chapter_index, entry_key, op, module,
+                    info_type, before_json, after_json, evidence, created_at
+                ) VALUES (?, ?, ?, ?, 'upsert', ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    uuid.uuid4().hex, work_id, chapter_index, entry_key,
+                    row.get("module"), str(row.get("info_type") or "dynamic"),
+                    json.dumps(before, ensure_ascii=False) if before is not None else None,
+                    json.dumps(payload, ensure_ascii=False),
+                    str(row.get("evidence") or ""), _now(),
+                ),
+            )
+            applied += 1
+    return {
+        "applied": applied, "archived": archived,
+        "deleted": deleted, "merged": merged,
+    }
+
+
 def list_archive_changes(
     db: Any, work_id: str, *, chapter_index: int | None = None,
 ) -> list[dict]:

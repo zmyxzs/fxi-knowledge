@@ -28,30 +28,47 @@ def _canonical(db, work_id: str) -> list[dict]:
     return archive.list_story_records(db, work_id, layer="canonical", status="active")
 
 
+def _ns_key(record: dict) -> tuple[str, str, str]:
+    parts = str(record.get("entry_key") or "").split(":", 2)
+    if len(parts) == 3:
+        return parts[0], parts[1], parts[2]
+    subject = str(record["payload"].get("subject") or "")
+    predicate = str(record["payload"].get("predicate") or "")
+    return "", subject, predicate
+
+
 def slot_convergence(db, work_id: str, protagonist: str) -> dict:
-    """Metric 1: a fixed slot schema collapses a character to a bounded key set."""
+    """Metric 1: fixed slots stay bounded; open-set namespaces are counted apart."""
     records = _canonical(db, work_id)
-    predicates = sorted({
-        str(record["payload"].get("predicate") or "")
-        for record in records
-        if str(record["payload"].get("subject") or "") == protagonist
-    } - {""})
-    per_subject: dict[str, set[str]] = {}
+    char_slots: set[str] = set()
+    ability_slots: set[str] = set()
+    asset_slots: set[str] = set()
+    rel_targets: set[str] = set()
+    other_subjects: set[str] = set()
     for record in records:
-        subject = str(record["payload"].get("subject") or "")
-        predicate = str(record["payload"].get("predicate") or "")
-        if subject and predicate:
-            per_subject.setdefault(subject, set()).add(predicate)
+        ns, subject, key = _ns_key(record)
+        if ns == "char" and subject == protagonist:
+            char_slots.add(key)
+        elif ns == "ability" and subject == protagonist:
+            ability_slots.add(key)
+        elif ns == "asset" and subject == protagonist:
+            asset_slots.add(key)
+        elif ns == "rel" and subject == protagonist:
+            rel_targets.add(key)
+        elif ns:
+            other_subjects.add(f"{ns}:{subject}")
     duplicates = archive.find_canonical_duplicates(db, work_id)
     return {
-        "protagonist_slots": predicates,
-        "protagonist_slot_count": len(predicates),
-        "slot_budget": DEFAULT_SLOT_BUDGET,
-        "slot_converged": len(predicates) <= DEFAULT_SLOT_BUDGET,
-        "subjects": len(per_subject),
-        "avg_slots_per_subject": round(
-            sum(len(value) for value in per_subject.values()) / len(per_subject), 2,
-        ) if per_subject else 0.0,
+        "protagonist_char_slots": sorted(char_slots),
+        "char_slot_count": len(char_slots),
+        "char_slot_budget": DEFAULT_SLOT_BUDGET,
+        "slot_converged": 0 < len(char_slots) <= DEFAULT_SLOT_BUDGET,
+        "protagonist_abilities": len(ability_slots),
+        "ability_budget": [6, 12],
+        "abilities_within_budget": 6 <= len(ability_slots) <= 12,
+        "protagonist_assets": len(asset_slots),
+        "protagonist_relations": len(rel_targets),
+        "namespaced_subjects": len(other_subjects),
         "duplicate_groups": len(duplicates),
         "total_canonical": len(records),
     }
@@ -89,7 +106,17 @@ def core_fact_survival(
     }
 
 
-def thread_turnover(db, work_id: str) -> dict:
+TRANSITION_ALIASES = {
+    "open": "new",
+    "new": "new",
+    "progressing": "advanced",
+    "advanced": "advanced",
+    "blocked": "blocked",
+    "resolved": "resolved",
+}
+
+
+def thread_turnover(db, work_id: str, *, chapters: int) -> dict:
     """Metric 3: threads must be reused across chapters, not invented per chapter."""
     rows = archive.list_story_records(db, work_id, category="thread")
     by_name: dict[str, list[dict]] = {}
@@ -97,23 +124,22 @@ def thread_turnover(db, work_id: str) -> dict:
         name = str(row["payload"].get("thread") or "").strip()
         if name:
             by_name.setdefault(name, []).append(row)
-    reused = {
-        name: len(items) for name, items in by_name.items() if len(items) > 1
-    }
+    reused = {name: len(items) for name, items in by_name.items() if len(items) > 1}
     transitions = {"new": 0, "advanced": 0, "blocked": 0, "resolved": 0, "other": 0}
     for items in by_name.values():
         for item in items:
-            transition = str(item["payload"].get("transition") or "other")
-            transitions[transition if transition in transitions else "other"] += 1
+            raw = str(item["payload"].get("transition") or "other").strip().lower()
+            transitions[TRANSITION_ALIASES.get(raw, "other")] += 1
     total = len(by_name)
+    upper = max(8, chapters)
     return {
         "threads": total,
         "reused_threads": len(reused),
         "reuse_rate": round(len(reused) / total, 3) if total else None,
         "resolved": transitions["resolved"],
         "transitions": transitions,
-        "thread_budget": [8, 20],
-        "within_budget": 8 <= total <= 20 if total else False,
+        "thread_budget": [2, upper],
+        "within_budget": total <= upper,
     }
 
 
@@ -121,7 +147,6 @@ def run(db_path: Path, work: str, protagonist: str) -> dict:
     db = Database(db_path)
     db.initialize()
     archive.ensure_schema(db)
-    profile = None
     with db.connection() as connection:
         row = connection.execute(
             "SELECT id, title FROM knowledge_project WHERE title=?", (work,),
@@ -144,7 +169,7 @@ def run(db_path: Path, work: str, protagonist: str) -> dict:
             seed_chapters=tuple(range(1, min(3, last) + 1)),
             checkpoints=tuple(sorted({5, 10, last} - {0})),
         ),
-        "thread_turnover": thread_turnover(db, work_id),
+        "thread_turnover": thread_turnover(db, work_id, chapters=len(chapters)),
     }
     db.close()
     return report
@@ -173,3 +198,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

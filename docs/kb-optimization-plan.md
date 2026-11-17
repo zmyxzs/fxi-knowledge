@@ -1600,3 +1600,49 @@ token    6755 -> 3688     （-45%）
 ```
 
 结论：**key 不收敛 + 线程不连** 是当前两个真实的系统性缺陷，"吃书"目前还没发生（因为 key 各自独立），但一旦收敛到固定槽位、不区分 set/add 就会立刻发生。
+
+---
+
+## 30. 五元组大一统：实施与实测（2026-11-17，斗罗）
+
+### 30.1 落地内容
+
+```text
+prompt     prompts/learning/chapter-unified.md
+           一次调用输出 scenes + new_aliases + deltas[{ns,sub,key,op,val,ev}]
+           ns ∈ char/ability/asset/rel/cog/thread/rule/map
+代码       normalize_unified_rows   行级校验，坏行只丢这一行
+           apply_unified_output     分发器：写章节记忆 + 别名 + canonical
+           apply_canonical_rows     标量 set / 集合 add·remove（identity、status 是集合）
+           build_unified_registry   Active Registry：实体/线程/能力/资产 名额有上限
+开关       FXI_KB_UNIFIED=1（开启后不再跑第二个叙事调用）
+```
+
+### 30.2 指标对比（斗罗 ch1–10）
+
+```text
+                              旧双 prompt      五元组统一
+主角 char 固定槽位              0（无 ns）        7  (≤8  ✅)
+主角 ability 数量                0               7  (6–12 ✅)
+核心设定存活率（1–3 章）          100%            100% ✅
+线程数 / 复用率                21 / 9.5%       5 / 0% ❌
+canonical 总数                   112             66
+每章耗时                         7.05s           7.6s
+每章 token                       约 2.3k         1.27k（-45%）
+health 判定                    2 PASS 3 FAIL   4 PASS 1 FAIL
+```
+
+槽位收敛从"完全无结构"变成 7 个固定槽位，`identity` 用集合维护，第 6 章入学不再抹掉第 1 章的出身（单元测试覆盖）。
+
+### 30.3 没达标的与没实现的
+
+```text
+线程复用 0%        10 章 5 条线程互不复用，名字仍会换写法；registry 只是"提示"，没有强制合并
+三次重跑 Jaccard   0.60 / 0.643 / 0.80，中位 0.643 —— 提案要求的 ≥80% 达不到，实测建议按 ≥60% 定基线
+耗时没降           提案预估 3.5–4s，实测 7.6s：单次调用输出变长（scenes + 14 条 deltas），抵消了省下的第二次调用
+关系校验偏严/偏松  rel 端点必须在实体表或本章 who 里，否则丢弃；"方案/规则"能被拦住，但新人物若不在 who 里也会丢
+```
+
+### 30.4 结论
+
+五元组把**结构化问题**解决了（槽位收敛、集合语义、行级容错、token 减半），但**跨章指代收敛**（线程/技能/人名复用）只靠 registry 提示还不够，需要下一条：抽取后的词表归一（把 `隐藏昊天锤` 并到 `双生武魂秘密`）。

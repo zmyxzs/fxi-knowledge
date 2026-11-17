@@ -1312,7 +1312,305 @@ async def extract_chapter_memory_with_openai(
         _record_usage(body, usage)
         content = body["choices"][0]["message"]["content"]
     return parse_chapter_memory_output(content)
+
+
 ARCHIVE_UPDATE_MAX_CHAPTER_CHARS = 20_000
+UNIFIED_MAX_CHAPTER_CHARS = 20_000
+
+
+UNIFIED_NS = {
+    "char", "ability", "asset", "rel", "cog", "thread", "rule", "map",
+}
+UNIFIED_CHAR_SLOTS = {
+    "identity", "realm_power", "location", "status",
+    "disguise", "motivation", "voiceprint", "tier",
+}
+# Slots that accumulate instead of overwriting: collapsing them into one
+# scalar would erase earlier identities the moment a character changes school,
+# takes a new post, or gets injured.
+UNIFIED_COLLECTION_SLOTS = {"identity", "status"}
+UNIFIED_THREAD_OPS = {"open", "progressing", "blocked", "resolved"}
+UNIFIED_WRITE_OPS = {"set", "add", "remove"}
+
+
+def _unified_prompt() -> str:
+    from fxi_novel.project_paths import project_root
+
+    path = project_root() / "prompts" / "learning" / "chapter-unified.md"
+    return path.read_text(encoding="utf-8")
+
+
+def build_unified_registry(
+    db: Any, work_id: str, *, protagonist: str | None = None,
+    max_entities: int = 40, max_threads: int = 20,
+    max_abilities: int = 30, max_assets: int = 20,
+) -> dict:
+    """Compact name registry injected into the prompt so keys stop drifting.
+
+    Bounded on purpose: the full name space of a 500-chapter book does not fit
+    in a prompt, so only the most recent entities, open threads and the
+    protagonist's own abilities are offered for reuse.
+    """
+    from . import archive
+
+    entities: dict[str, list[str]] = {}
+    for entity in archive.list_entities(db, work_id):
+        name = str(entity.get("canonical_name") or "").strip()
+        if not name:
+            continue
+        aliases = list(entity.get("aliases") or [])[:4]
+        entities[name] = aliases
+        if len(entities) >= max_entities:
+            break
+    threads: list[str] = []
+    abilities: dict[str, list[str]] = {}
+    assets: dict[str, list[str]] = {}
+    for record in archive.list_story_records(
+        db, work_id, layer="canonical", status="active",
+    ):
+        key = str(record["entry_key"] or "")
+        parts = key.split(":", 2)
+        if len(parts) < 3:
+            continue
+        ns, subject, name = parts
+        if ns == "thread" and name not in threads:
+            if len(threads) < max_threads:
+                threads.append(name)
+        elif ns == "ability" and len(abilities.get(subject, [])) < max_abilities:
+            abilities.setdefault(subject, []).append(name)
+        elif ns == "asset" and len(assets.get(subject, [])) < max_assets:
+            assets.setdefault(subject, []).append(name)
+    registry = {
+        "entities": entities,
+        "open_threads": threads,
+        "abilities": abilities,
+        "assets": assets,
+    }
+    if protagonist:
+        registry["protagonist"] = protagonist
+    return registry
+
+
+def normalize_unified_rows(output: dict) -> tuple[list[dict], list[str]]:
+    """Row-level validation: one bad row never invalidates the whole chapter."""
+    warnings: list[str] = []
+    rows: list[dict] = []
+    deltas = output.get("deltas")
+    if not isinstance(deltas, list):
+        if deltas is not None:
+            warnings.append("deltas 不是数组，已忽略")
+        deltas = []
+    for index, row in enumerate(deltas):
+        if not isinstance(row, dict):
+            warnings.append(f"deltas[{index}] 不是对象，已跳过")
+            continue
+        ns = str(row.get("ns") or "").strip().lower()
+        subject = str(row.get("sub") or "").strip()
+        key = str(row.get("key") or "").strip()
+        op = str(row.get("op") or "set").strip().lower()
+        value = str(row.get("val") or "").strip()
+        if ns not in UNIFIED_NS:
+            warnings.append(f"deltas[{index}] ns={ns!r} 非法，已跳过")
+            continue
+        if not subject or not key or not value:
+            warnings.append(f"deltas[{index}] sub/key/val 有空值，已跳过")
+            continue
+        if ns == "char":
+            if key not in UNIFIED_CHAR_SLOTS:
+                warnings.append(f"deltas[{index}] char 槽位 {key} 不在固定表内，已跳过")
+                continue
+            if key in UNIFIED_COLLECTION_SLOTS and op not in {"add", "remove", "set"}:
+                warnings.append(f"deltas[{index}] 集合槽位 {key} 的 op={op} 非法，已跳过")
+                continue
+        allowed_ops = UNIFIED_THREAD_OPS if ns == "thread" else UNIFIED_WRITE_OPS
+        if op not in allowed_ops:
+            warnings.append(f"deltas[{index}] ns={ns} 不支持 op={op}，已跳过")
+            continue
+        rows.append({
+            "ns": ns, "sub": subject, "key": key, "op": op,
+            "val": value, "ev": str(row.get("ev") or "").strip(),
+        })
+    return rows, warnings
+
+
+def unified_entry_key(row: dict) -> str:
+    if row["ns"] == "char":
+        return f"char:{row['sub']}:{row['key']}"
+    return f"{row['ns']}:{row['sub']}:{row['key']}"
+
+
+def _parse_thread_value(value: str) -> dict:
+    fields: dict[str, str] = {}
+    for part in value.split(";"):
+        if ":" not in part:
+            continue
+        name, _, content = part.partition(":")
+        fields[name.strip().lower()] = content.strip()
+    return fields
+
+
+def apply_unified_output(
+    db: Any, work_id: str, chapter_index: int, output: dict, *,
+    text: str = "", prompt_name: str = "chapter-unified",
+    prompt_version: str = "1", model: str | None = None,
+    usage: dict | None = None,
+) -> dict:
+    """Apply one unified extraction: scenes, aliases and five-tuple deltas."""
+    from . import archive
+
+    warnings: list[str] = []
+    scenes = [scene for scene in (output.get("scenes") or []) if isinstance(scene, dict)]
+    rows, row_warnings = normalize_unified_rows(output)
+    warnings.extend(row_warnings)
+
+    memory_content = {
+        "chapter_index": chapter_index,
+        "scenes": [
+            {
+                "name": scene.get("name"),
+                "causal_paragraph": "；".join(
+                    part for part in (
+                        str(scene.get("cause") or "").strip(),
+                        str(scene.get("proc") or "").strip(),
+                        str(scene.get("out") or "").strip(),
+                    ) if part
+                ),
+                "participants": scene.get("who") or [],
+                "evidence": scene.get("ev"),
+                "trigger": scene.get("cause"),
+                "outcome": scene.get("out"),
+                "tag": scene.get("tag"),
+            }
+            for scene in scenes
+        ],
+        "cognition": [
+            {
+                "holder": row["sub"],
+                "type": _parse_thread_value(row["val"]).get("type", "judgment"),
+                "content": row["val"],
+                "audience": [row["sub"]],
+                "evidence": row["ev"],
+            }
+            for row in rows if row["ns"] == "cog"
+        ],
+        "state_deltas": [],
+        "unresolved": [
+            {
+                "thread": row["key"],
+                "transition": row["op"],
+                "next_condition": _parse_thread_value(row["val"]).get("summary", row["val"]),
+                "evidence": row["ev"],
+            }
+            for row in rows if row["ns"] == "thread"
+        ],
+        "snapshot": {},
+    }
+    document = archive.save_document(
+        db, work_id, "chapter_memory", f"chapter:{chapter_index}", memory_content,
+        markdown=render_chapter_memory(memory_content),
+        source_chapters=[chapter_index],
+        status="active" if scenes else "draft",
+        prompt_name=prompt_name,
+        prompt_version=prompt_version,
+        model=model,
+        schema_version=1,
+        warnings=warnings,
+    )
+    if not scenes:
+        warnings.append("scenes 为空，章节记忆标记为 draft")
+
+    projection = {"scene": 0, "cognition": 0, "thread": 0, "state_delta": 0}
+    projection_error = None
+    if scenes:
+        try:
+            projection = _project_chapter_memory(
+                db, work_id, chapter_index, memory_content, document["id"],
+            )
+            archive.set_document_projection(db, document["id"], "done")
+        except Exception as exc:  # noqa: BLE001 - retryable projection
+            projection_error = f"{type(exc).__name__}: {exc}"
+            archive.set_document_projection(
+                db, document["id"], "failed", projection_error,
+            )
+            warnings.append(f"投影失败：{projection_error}")
+
+    aliases_applied = 0
+    for item in output.get("new_aliases") or []:
+        if not isinstance(item, dict):
+            continue
+        canonical = str(item.get("canonical") or "").strip()
+        alias = str(item.get("alias") or "").strip()
+        if not (canonical and alias) or alias == canonical:
+            continue
+        archive.upsert_entity(db, work_id, canonical, aliases=[alias])
+        aliases_applied += 1
+
+    known = {
+        entity["canonical_name"] for entity in archive.list_entities(db, work_id)
+    }
+    # Scene participants are characters by construction, so register them
+    # before validating relation targets. Relation endpoints are *not* trusted
+    # blindly — otherwise "relation to 方案/规则" would quietly become an entity.
+    participants: set[str] = set()
+    for scene in scenes:
+        participants.update(
+            str(name).strip() for name in (scene.get("who") or [])
+        )
+    for name in sorted(participants - known):
+        if not name:
+            continue
+        archive.upsert_entity(db, work_id, name)
+        known.add(name)
+    changes: list[dict] = []
+    skipped_rel = 0
+    for row in rows:
+        if row["ns"] == "rel":
+            if row["sub"] not in known or row["key"] not in known:
+                skipped_rel += 1
+                warnings.append(
+                    f"rel {row['sub']}->{row['key']} 的对象不在实体表内，已跳过"
+                )
+                continue
+        key = unified_entry_key(row)
+        payload = {
+            "subject": row["sub"],
+            "predicate": row["key"],
+            "value": row["val"],
+            "evidence": row["ev"],
+            "ns": row["ns"],
+        }
+        if row["ns"] == "thread":
+            payload.update(_parse_thread_value(row["val"]))
+            payload["status"] = row["op"]
+        changes.append({
+            "entry_key": key,
+            "subject": row["sub"],
+            "predicate": row["key"],
+            "category": "fact",
+            "info_type": "dynamic" if row["ns"] in {"char", "ability", "asset", "rel"} else "rule",
+            "op": "upsert",
+            "value": row["val"],
+            "evidence": row["ev"],
+            "payload": payload,
+            "_unified": row,
+        })
+    applied = {"applied": 0, "archived": 0, "deleted": 0}
+    if changes:
+        applied = archive.apply_canonical_rows(
+            db, work_id, chapter_index, changes, origin="chapter_unified",
+        )
+    return {
+        "valid": bool(scenes),
+        "warnings": warnings,
+        "document": document,
+        "scenes": len(scenes),
+        "deltas": len(rows),
+        "projection": projection,
+        "projection_error": projection_error,
+        "applied": applied,
+        "aliases": aliases_applied,
+        "skipped_rel": skipped_rel,
+    }
 ARCHIVE_UPDATE_MAX_PREVIOUS_CHARS = 60_000
 ARCHIVE_MODULE_TITLES = (
     "一、题材与元规则",
@@ -1615,6 +1913,69 @@ def apply_archive_narrative_batch(
         "applied_by_chapter": applied_by_chapter,
         "chapters": allowed,
     }
+
+
+async def extract_unified_with_openai(
+    text: str,
+    chapter_index: int,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    registry: dict | None = None,
+    timeout: float = 240.0,
+    reasoning_effort: str | None = None,
+    max_tokens: int | None = None,
+    usage: dict | None = None,
+) -> dict:
+    """One call per chapter: scenes, aliases and five-tuple deltas together."""
+    url = base_url.rstrip("/") + "/chat/completions"
+    messages = [
+        {"role": "system", "content": _unified_prompt()},
+        {"role": "user", "content": json.dumps(
+            {
+                "chapter_index": chapter_index,
+                "text": text[:UNIFIED_MAX_CHAPTER_CHARS],
+                "registry": registry or {},
+            },
+            ensure_ascii=False,
+        )},
+    ]
+    options = {
+        "model": model,
+        "messages": _merge_system(messages),
+        "temperature": 0,
+        "response_format": {"type": "json_object"},
+        **llm_request_options(
+            reasoning_effort=reasoning_effort, max_tokens=max_tokens,
+        ),
+    }
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(
+            url, headers={"Authorization": f"Bearer {api_key}"}, json=options,
+        )
+        response.raise_for_status()
+        body = response.json()
+        _record_usage(body, usage)
+        content = body["choices"][0]["message"]["content"]
+    return parse_unified_output(content)
+
+
+def parse_unified_output(text: str) -> dict:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`")
+        cleaned = cleaned[cleaned.find("{"): cleaned.rfind("}") + 1]
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        if start < 0:
+            raise
+        data, _ = json.JSONDecoder().raw_decode(cleaned[start:])
+    if not isinstance(data, dict):
+        raise ValueError("unified output must be an object")
+    return data
 
 
 async def extract_archive_update_with_openai(

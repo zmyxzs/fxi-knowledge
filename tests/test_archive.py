@@ -2030,3 +2030,113 @@ def test_apply_archive_narrative_batch_groups_by_chapter(tmp_path) -> None:
     }
     assert records == {"玄天功:功法总纲": 1, "圣魂村:地名来历": 2}
     db.close()
+
+
+UNIFIED_OUTPUT = {
+    "scenes": [{
+        "name": "拜师玉小刚", "who": ["唐三", "玉小刚"],
+        "cause": "玉小刚道破双生武魂", "proc": "分析特征并折服唐三",
+        "out": "唐三磕头拜师", "tag": "bonding", "ev": "磕了三个头",
+    }],
+    "new_aliases": [{"canonical": "玉小刚", "alias": "大师"}],
+    "deltas": [
+        {"ns": "char", "sub": "唐三", "key": "identity", "op": "add",
+         "val": "唐门外门弟子", "ev": "唐门外门"},
+        {"ns": "char", "sub": "唐三", "key": "identity", "op": "add",
+         "val": "玉小刚亲传弟子", "ev": "亲传弟子"},
+        {"ns": "char", "sub": "唐三", "key": "location", "op": "set",
+         "val": "诺丁学院", "ev": "诺丁学院"},
+        {"ns": "ability", "sub": "唐三", "key": "玄天功", "op": "set",
+         "val": "第一层圆满", "ev": "第一层圆满"},
+        {"ns": "thread", "sub": "全局", "key": "双生武魂秘密", "op": "progressing",
+         "val": "status:progressing;who:唐三,玉小刚;summary:玉小刚知情并保密"},
+        {"ns": "rule", "sub": "世界", "key": "武魂理论", "op": "set",
+         "val": "玉小刚提出的基础理论体系", "ev": "武魂十大核心竞争力"},
+        {"ns": "rel", "sub": "唐三", "key": "陌生人", "op": "set",
+         "val": "surface:师徒;attitude:敬重", "ev": "陌生人不该出现"},
+        {"ns": "bad_ns", "sub": "x", "key": "y", "op": "set", "val": "z"},
+    ],
+}
+
+
+def test_unified_apply_scalar_and_collection_slots(tmp_path) -> None:
+    db = _db(tmp_path)
+    archive.upsert_entity(db, "w1", "唐三")
+    archive.upsert_entity(db, "w1", "玉小刚", aliases=[])
+    first = archive_extraction.apply_unified_output(
+        db, "w1", 1, UNIFIED_OUTPUT,
+        text="唐三磕了三个头，玉小刚收他为徒。",
+    )
+    assert first["valid"] is True
+    assert first["scenes"] == 1
+    assert first["aliases"] == 1
+    # rel to a non-entity is dropped, the bad ns row is dropped
+    assert first["skipped_rel"] == 1
+    assert any("不在实体表内" in warning for warning in first["warnings"])
+    assert any("ns='bad_ns'" in warning for warning in first["warnings"])
+
+    records = {
+        record["entry_key"]: record
+        for record in archive.list_story_records(db, "w1", layer="canonical")
+    }
+    identity = records["char:唐三:identity"]["payload"]
+    assert identity["members"] == ["唐门外门弟子", "玉小刚亲传弟子"]
+    assert records["char:唐三:location"]["payload"]["value"] == "诺丁学院"
+    assert records["ability:唐三:玄天功"]["payload"]["value"] == "第一层圆满"
+    assert records["thread:全局:双生武魂秘密"]["payload"]["status"] == "progressing"
+    assert records["rule:世界:武魂理论"]["payload"]["ns"] == "rule"
+
+    # A later chapter adding an identity must not erase the earlier ones.
+    second = archive_extraction.apply_unified_output(
+        db, "w1", 2,
+        {"scenes": UNIFIED_OUTPUT["scenes"], "new_aliases": [], "deltas": [
+            {"ns": "char", "sub": "唐三", "key": "identity", "op": "add",
+             "val": "诺丁学院工读生", "ev": "工读生"},
+            {"ns": "char", "sub": "唐三", "key": "identity", "op": "remove",
+             "val": "唐门外门弟子", "ev": "不再是唐门弟子"},
+            {"ns": "char", "sub": "唐三", "key": "location", "op": "set",
+             "val": "史莱克学院", "ev": "史莱克学院"},
+        ]},
+        text="唐三成为工读生，前往史莱克学院。",
+    )
+    assert second["valid"] is True
+    records = {
+        record["entry_key"]: record
+        for record in archive.list_story_records(db, "w1", layer="canonical")
+    }
+    identity = records["char:唐三:identity"]["payload"]
+    assert identity["members"] == ["玉小刚亲传弟子", "诺丁学院工读生"]
+    assert records["char:唐三:location"]["payload"]["value"] == "史莱克学院"
+    db.close()
+
+
+def test_build_unified_registry_is_bounded(tmp_path) -> None:
+    db = _db(tmp_path)
+    for index in range(60):
+        archive.upsert_entity(db, "w1", f"角色{index}", aliases=[f"别名{index}"])
+    for index in range(30):
+        archive.apply_canonical_rows(db, "w1", 1, [{
+            "entry_key": f"ability:唐三:技能{index}",
+            "subject": "唐三", "predicate": f"技能{index}",
+            "payload": {"subject": "唐三", "predicate": f"技能{index}", "value": "x"},
+            "_unified": {"ns": "ability", "op": "set", "val": "x"},
+        }])
+    registry = archive_extraction.build_unified_registry(
+        db, "w1", protagonist="唐三", max_entities=10, max_abilities=5,
+    )
+    assert len(registry["entities"]) == 10
+    assert len(registry["abilities"]["唐三"]) == 5
+    assert registry["protagonist"] == "唐三"
+    db.close()
+
+
+def test_unified_row_validation_rejects_bad_rows() -> None:
+    rows, warnings = archive_extraction.normalize_unified_rows({"deltas": [
+        {"ns": "char", "sub": "唐三", "key": "identity", "op": "add", "val": "a"},
+        {"ns": "char", "sub": "唐三", "key": "心情", "op": "set", "val": "好"},
+        {"ns": "char", "sub": "", "key": "location", "op": "set", "val": "x"},
+        {"ns": "thread", "sub": "全局", "key": "线索", "op": "resolved", "val": "status:resolved"},
+        {"ns": "thread", "sub": "全局", "key": "线索2", "op": "set", "val": "x"},
+    ]})
+    assert len(rows) == 2
+    assert len(warnings) == 3

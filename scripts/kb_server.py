@@ -300,6 +300,12 @@ class KnowledgeServer:
         self.archive_batch = max(
             1, min(20, int(os.environ.get("FXI_KB_ARCHIVE_BATCH", "10")))
         )
+        # Unifies chapter_memory and the narrative pass into a single call:
+        # scenes, aliases and five-tuple deltas come back together.
+        self.unified_extraction = (
+            os.environ.get("FXI_KB_UNIFIED") or "0"
+        ).strip() not in {"0", "", "false", "False"}
+        self.protagonist = (os.environ.get("FXI_KB_PROTAGONIST") or "").strip()
         self.jobs: dict[str, dict] = self._load_jobs()
         self.db = Database(database)
         self.db.initialize()
@@ -1673,6 +1679,11 @@ class KnowledgeServer:
                 "status": "skipped", "mode": "archive_update",
                 "reason": "LLM is not configured",
             }
+        if self.unified_extraction:
+            return {
+                "status": "skipped", "mode": "archive_update",
+                "reason": "unified extraction already produced narrative entries",
+            }
         try:
             chapters = self._chapter_inputs(knowledge, row, ids, with_memory=True)
             if not chapters:
@@ -1890,6 +1901,23 @@ class KnowledgeServer:
                 usage: dict = {}
                 started = time.perf_counter()
                 try:
+                    if self.unified_extraction:
+                        registry = archive_extraction.build_unified_registry(
+                            self.db, row["id"], protagonist=self.protagonist or None,
+                        )
+                        output = await archive_extraction.extract_unified_with_openai(
+                            chapter["text"], chapter["chapter_index"],
+                            base_url=self.llm_base_url,
+                            api_key=self.llm_api_key,
+                            model=self.llm_model,
+                            registry=registry,
+                            reasoning_effort=self.llm_reasoning_effort,
+                            max_tokens=self.llm_max_tokens,
+                            usage=usage,
+                        )
+                        return {
+                            "output": output, "usage": usage, "kind": "unified",
+                        }
                     output = await archive_extraction.extract_chapter_memory_with_openai(
                         chapter["text"], chapter["chapter_index"],
                         base_url=self.llm_base_url,
@@ -1920,15 +1948,25 @@ class KnowledgeServer:
                     continue
                 payload = extraction["output"]
                 try:
-                    applied = archive_extraction.apply_chapter_memory_output(
-                        self.db, row["id"], chapter_index, payload["output"],
-                        text=chapter["text"],
-                        prompt_name="chapter-memory",
-                        prompt_version="4",
-                        model=self.llm_model,
-                        usage=payload["usage"],
-                        state_to_canonical=self.state_to_canonical,
-                    )
+                    if payload.get("kind") == "unified":
+                        applied = archive_extraction.apply_unified_output(
+                            self.db, row["id"], chapter_index,
+                            payload["output"],
+                            text=chapter["text"],
+                            prompt_version="1",
+                            model=self.llm_model,
+                            usage=payload["usage"],
+                        )
+                    else:
+                        applied = archive_extraction.apply_chapter_memory_output(
+                            self.db, row["id"], chapter_index, payload["output"],
+                            text=chapter["text"],
+                            prompt_name="chapter-memory",
+                            prompt_version="4",
+                            model=self.llm_model,
+                            usage=payload["usage"],
+                            state_to_canonical=self.state_to_canonical,
+                        )
                 except Exception as exc:  # noqa: BLE001 - keep the batch alive
                     results.append({
                         "chapter_index": chapter_index, "valid": False,
