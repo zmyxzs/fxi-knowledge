@@ -1211,6 +1211,133 @@ def apply_archive_changes(
     return {"applied": applied, "archived": archived, "deleted": deleted}
 
 
+KEY_MATCH_SUFFIXES = (
+    "的秘密", "秘密", "危机", "之行", "事件", "计划", "问题", "约定",
+    "悬念", "线", "功法", "魂技", "技能", "手法", "武魂", "之术",
+    "理论", "规则",
+)
+KEY_MATCH_ORDINALS = set("一二三四五六七八九十百千万1234567890前后左右上下初高顶")
+# Namespaces whose keys are free-form phrases and therefore drift across
+# chapters. char is a closed slot list and rel keys are character names, so
+# neither is ever merged by string similarity.
+KEY_MATCH_NS = {"ability", "asset", "thread", "cog", "rule", "map"}
+# Threads drift in wording but are few and long-lived, so they are compared
+# strictly: a loose threshold collapsed ten chapters of distinct threads into
+# one during the first measurement.
+KEY_MATCH_THRESHOLDS = {"thread": 0.80, "cog": 0.75}
+KEY_MATCH_BIGRAM_FLOOR = 0.60
+KEY_MATCH_MAX_LENGTH_DELTA = 2
+
+
+def _clean_for_match(value: str) -> str:
+    text = re.sub(r"[《》【】\[\]()（）\s·:：]", "", str(value or ""))
+    for suffix in KEY_MATCH_SUFFIXES:
+        if text.endswith(suffix) and len(text) - len(suffix) >= 2:
+            return text[: -len(suffix)]
+    return text
+
+
+def _has_ordinal_conflict(left: str, right: str) -> bool:
+    left_ordinals = {char for char in left if char in KEY_MATCH_ORDINALS}
+    right_ordinals = {char for char in right if char in KEY_MATCH_ORDINALS}
+    return bool(left_ordinals or right_ordinals) and left_ordinals != right_ordinals
+
+
+def _bigram_dice(left: str, right: str) -> float:
+    if len(left) < 2 or len(right) < 2:
+        return 0.0
+    left_bigrams = {left[index: index + 2] for index in range(len(left) - 1)}
+    right_bigrams = {right[index: index + 2] for index in range(len(right) - 1)}
+    return 2 * len(left_bigrams & right_bigrams) / (
+        len(left_bigrams) + len(right_bigrams)
+    )
+
+
+def _dice_similarity(left: str, right: str) -> float:
+    if not left or not right:
+        return 0.0
+    if left == right:
+        return 1.0
+    if len(left) >= 2 and len(right) >= 2 and (left in right or right in left):
+        return 0.85
+    left_chars, right_chars = set(left), set(right)
+    char_dice = 2 * len(left_chars & right_chars) / (len(left_chars) + len(right_chars))
+    if len(left) < 2 or len(right) < 2:
+        return char_dice
+    return 0.4 * char_dice + 0.6 * _bigram_dice(left, right)
+
+
+def resolve_canonical_key(
+    ns: str, raw_key: str, existing_keys: list[str],
+    *, alias_map: dict[str, str] | None = None,
+) -> tuple[str, bool]:
+    """Align a freshly extracted key with the name already stored.
+
+    Returns ``(key, merged)``. Three guards keep the merge from eating the book:
+    ordinal words must agree ("第一魂环" never merges with "第二魂环"), only
+    free-form namespaces are compared by string similarity at all, and two names
+    whose lengths differ a lot or whose bigrams barely overlap are never merged
+    even if their characters do.
+    """
+    raw_key = str(raw_key or "").strip()
+    alias_map = alias_map or {}
+    if raw_key in alias_map:
+        return alias_map[raw_key], True
+    if not raw_key or raw_key in existing_keys:
+        return raw_key, False
+    if ns not in KEY_MATCH_NS:
+        return raw_key, False
+    threshold = KEY_MATCH_THRESHOLDS.get(ns, 0.70)
+    clean_new = _clean_for_match(raw_key)
+    best_key, best_score = raw_key, 0.0
+    for candidate in existing_keys:
+        clean_candidate = _clean_for_match(candidate)
+        if _has_ordinal_conflict(clean_new, clean_candidate):
+            continue
+        # A clean containment ("双生武魂" inside a longer phrasing) is strong
+        # evidence on its own; otherwise the shapes must be comparable.
+        contained = (
+            (len(clean_new) >= 3 and clean_new in clean_candidate)
+            or (len(clean_candidate) >= 3 and clean_candidate in clean_new)
+        )
+        if not contained:
+            if abs(len(clean_new) - len(clean_candidate)) > KEY_MATCH_MAX_LENGTH_DELTA:
+                continue
+            if _bigram_dice(clean_new, clean_candidate) < KEY_MATCH_BIGRAM_FLOOR:
+                continue
+        score = _dice_similarity(clean_new, clean_candidate)
+        if score > best_score:
+            best_key, best_score = candidate, score
+    if best_score >= threshold:
+        return best_key, True
+    return raw_key, False
+
+
+def list_canonical_keys(db: Any, work_id: str) -> dict[str, list[str]]:
+    """Existing canonical keys grouped by namespace, for lexicon matching."""
+    grouped: dict[str, list[str]] = {}
+    for record in list_story_records(
+        db, work_id, layer="canonical", status="active",
+    ):
+        parts = str(record["entry_key"] or "").split(":", 2)
+        if len(parts) == 3:
+            grouped.setdefault(parts[0], []).append(parts[2])
+    return grouped
+
+
+def entity_alias_map(db: Any, work_id: str) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for entity in list_entities(db, work_id):
+        canonical = str(entity.get("canonical_name") or "").strip()
+        if not canonical:
+            continue
+        for alias in entity.get("aliases") or []:
+            alias = str(alias).strip()
+            if alias and alias != canonical:
+                mapping[alias] = canonical
+    return mapping
+
+
 def apply_canonical_rows(
     db: Any, work_id: str, chapter_index: int, rows: list[dict],
     *, origin: str = "chapter_unified",

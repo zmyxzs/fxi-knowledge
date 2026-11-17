@@ -2140,3 +2140,64 @@ def test_unified_row_validation_rejects_bad_rows() -> None:
     ]})
     assert len(rows) == 2
     assert len(warnings) == 3
+
+
+def test_resolve_canonical_key_merges_drift_but_not_ordinals() -> None:
+    existing = ["双生武魂秘密", "第一魂环", "玄天功"]
+    # same thing, different phrasing
+    key, merged = archive.resolve_canonical_key("thread", "隐藏昊天锤的双生武魂秘密", existing)
+    assert merged is True and key == "双生武魂秘密"
+    # ordinal words must never merge
+    key, merged = archive.resolve_canonical_key("thread", "第二魂环", ["第一魂环"])
+    assert merged is False and key == "第二魂环"
+    # char slots and rel targets are never fuzzy-merged
+    assert archive.resolve_canonical_key("char", "identiy", ["identity"])[1] is False
+    assert archive.resolve_canonical_key("rel", "唐昊", ["唐三"])[1] is False
+    # alias map wins outright
+    key, merged = archive.resolve_canonical_key(
+        "ability", "大师的武魂理论", ["武魂理论"], alias_map={"大师的武魂理论": "武魂理论"},
+    )
+    assert merged is True and key == "武魂理论"
+
+
+def test_unified_reuses_thread_names_across_chapters(tmp_path) -> None:
+    db = _db(tmp_path)
+    archive.upsert_entity(db, "w1", "唐三")
+    first = archive_extraction.apply_unified_output(db, "w1", 1, {
+        "scenes": [{"name": "觉醒", "who": ["唐三"], "cause": "仪式",
+                    "proc": "觉醒武魂", "out": "得知双生武魂", "ev": "觉醒"}],
+        "new_aliases": [],
+        "deltas": [{"ns": "thread", "sub": "全局", "key": "双生武魂秘密",
+                    "op": "open", "val": "status:open;who:唐三;summary:两个武魂"}],
+    }, text="唐三觉醒双生武魂。")
+    assert first["valid"] is True
+    second = archive_extraction.apply_unified_output(db, "w1", 2, {
+        "scenes": [{"name": "隐瞒", "who": ["唐三"], "cause": "父亲叮嘱",
+                    "proc": "决定隐瞒", "out": "对外只说一个武魂", "ev": "隐瞒"}],
+        "new_aliases": [],
+        "deltas": [{"ns": "thread", "sub": "全局", "key": "双生武魂的秘密",
+                    "op": "open", "val": "status:progressing;who:唐三;summary:继续隐瞒"}],
+    }, text="唐昊叮嘱唐三隐瞒双生武魂。")
+    assert second["merged_keys"], "thread name should be aligned to the existing key"
+    rows = archive.list_story_records(db, "w1", category="thread")
+    names = {row["payload"].get("thread") for row in rows}
+    assert names == {"双生武魂秘密"}
+    assert any(row["payload"].get("transition") == "progressing" for row in rows)
+    db.close()
+
+
+def test_registry_orders_by_recency_and_drops_resolved(tmp_path) -> None:
+    db = _db(tmp_path)
+    archive.apply_canonical_rows(db, "w1", 1, [{
+        "entry_key": "thread:全局:旧线索", "subject": "全局", "predicate": "旧线索",
+        "payload": {"subject": "全局", "predicate": "旧线索", "value": "x", "status": "resolved"},
+        "_unified": {"ns": "thread", "op": "resolved", "val": "status:resolved"},
+    }])
+    archive.apply_canonical_rows(db, "w1", 5, [{
+        "entry_key": "thread:全局:新线索", "subject": "全局", "predicate": "新线索",
+        "payload": {"subject": "全局", "predicate": "新线索", "value": "y", "status": "progressing"},
+        "_unified": {"ns": "thread", "op": "progressing", "val": "status:progressing"},
+    }])
+    registry = archive_extraction.build_unified_registry(db, "w1")
+    assert registry["open_threads"] == ["新线索"]
+    db.close()

@@ -1347,39 +1347,57 @@ def build_unified_registry(
 ) -> dict:
     """Compact name registry injected into the prompt so keys stop drifting.
 
-    Bounded on purpose: the full name space of a 500-chapter book does not fit
-    in a prompt, so only the most recent entities, open threads and the
-    protagonist's own abilities are offered for reuse.
+    Bounded on purpose, and ordered by recency rather than insertion: on a long
+    book a fixed budget filled with chapter-1 names would stop serving chapter
+    35. Resolved threads and the protagonist's own entries are pinned instead of
+    consuming a slot by luck.
     """
     from . import archive
+
+    records = archive.list_story_records(
+        db, work_id, layer="canonical", status="active",
+    )
+    records.sort(key=lambda record: int(record.get("chapter_index") or 0), reverse=True)
 
     entities: dict[str, list[str]] = {}
     for entity in archive.list_entities(db, work_id):
         name = str(entity.get("canonical_name") or "").strip()
         if not name:
             continue
-        aliases = list(entity.get("aliases") or [])[:4]
-        entities[name] = aliases
-        if len(entities) >= max_entities:
+        entities[name] = list(entity.get("aliases") or [])[:4]
+        if protagonist and protagonist in entities:
             break
+    if protagonist and protagonist in entities:
+        ordered = {protagonist: entities.pop(protagonist)}
+        ordered.update(entities)
+        entities = ordered
+    entities = dict(list(entities.items())[:max_entities])
+
     threads: list[str] = []
     abilities: dict[str, list[str]] = {}
     assets: dict[str, list[str]] = {}
-    for record in archive.list_story_records(
-        db, work_id, layer="canonical", status="active",
-    ):
-        key = str(record["entry_key"] or "")
-        parts = key.split(":", 2)
+    for record in records:
+        parts = str(record["entry_key"] or "").split(":", 2)
         if len(parts) < 3:
             continue
         ns, subject, name = parts
-        if ns == "thread" and name not in threads:
-            if len(threads) < max_threads:
+        payload = record.get("payload") or {}
+        if ns == "thread":
+            if str(payload.get("status") or "").lower() == "resolved":
+                continue
+            if name not in threads and len(threads) < max_threads:
                 threads.append(name)
-        elif ns == "ability" and len(abilities.get(subject, [])) < max_abilities:
-            abilities.setdefault(subject, []).append(name)
-        elif ns == "asset" and len(assets.get(subject, [])) < max_assets:
-            assets.setdefault(subject, []).append(name)
+        elif ns == "ability":
+            bucket = abilities.setdefault(subject, [])
+            if name not in bucket and len(bucket) < max_abilities:
+                bucket.append(name)
+        elif ns == "asset":
+            status = str(payload.get("status") or "").lower()
+            if status in {"remove", "consumed", "lost"}:
+                continue
+            bucket = assets.setdefault(subject, [])
+            if name not in bucket and len(bucket) < max_assets:
+                bucket.append(name)
     registry = {
         "entities": entities,
         "open_threads": threads,
@@ -1463,6 +1481,50 @@ def apply_unified_output(
     rows, row_warnings = normalize_unified_rows(output)
     warnings.extend(row_warnings)
 
+    # Register every scene participant as an entity, and align free-form keys
+    # with the names already stored, *before* the chapter memory is written:
+    # otherwise the projection would keep the un-normalised thread names.
+    known = {
+        entity["canonical_name"] for entity in archive.list_entities(db, work_id)
+    }
+    participants: set[str] = set()
+    for scene in scenes:
+        participants.update(
+            str(name).strip() for name in (scene.get("who") or [])
+        )
+    for name in sorted(participants - known):
+        if not name:
+            continue
+        archive.upsert_entity(db, work_id, name)
+        known.add(name)
+
+    existing_keys = archive.list_canonical_keys(db, work_id)
+    alias_map = archive.entity_alias_map(db, work_id)
+    merged_keys: list[str] = []
+    aligned_rows: list[dict] = []
+    for row in rows:
+        if row["ns"] == "rel":
+            aligned_rows.append({
+                **row,
+                "sub": alias_map.get(row["sub"], row["sub"]),
+                "key": alias_map.get(row["key"], row["key"]),
+            })
+            continue
+        resolved, merged = archive.resolve_canonical_key(
+            row["ns"], row["key"], existing_keys.get(row["ns"], []),
+            alias_map=alias_map,
+        )
+        if merged:
+            merged_keys.append(f"{row['ns']}:{row['key']} -> {resolved}")
+            row = {**row, "key": resolved, "merged": True}
+            # A thread that already exists can only progress, never "open".
+            if row["ns"] == "thread" and row["op"] in {"open", "new"}:
+                row["op"] = "progressing"
+        elif resolved not in existing_keys.setdefault(row["ns"], []):
+            existing_keys[row["ns"]].append(resolved)
+        aligned_rows.append(row)
+    rows = aligned_rows
+
     memory_content = {
         "chapter_index": chapter_index,
         "scenes": [
@@ -1505,6 +1567,52 @@ def apply_unified_output(
         ],
         "snapshot": {},
     }
+    if not scenes:
+        warnings.append("scenes 为空，章节记忆标记为 draft")
+
+    # Deterministic thread revival: an open thread whose participants appear in
+    # this chapter is *touched* by definition, even when the model stays silent.
+    # The row is marked derived so a human can tell it apart from a model claim.
+    emitted_threads = {row["key"] for row in rows if row["ns"] == "thread"}
+    chapter_people = {
+        str(name).strip()
+        for scene in scenes
+        for name in (scene.get("who") or [])
+        if str(name).strip()
+    }
+    derived_threads: list[str] = []
+    if chapter_people:
+        for record in archive.list_story_records(
+            db, work_id, layer="canonical", status="active",
+        ):
+            parts = str(record["entry_key"] or "").split(":", 2)
+            if len(parts) != 3 or parts[0] != "thread":
+                continue
+            name = parts[2]
+            payload = record.get("payload") or {}
+            status = str(payload.get("status") or "").lower()
+            if name in emitted_threads or status in {"resolved", "closed"}:
+                continue
+            who = str(payload.get("who") or "")
+            participants = {
+                part.strip() for part in who.replace("，", ",").split(",") if part.strip()
+            }
+            if not participants or not (participants & chapter_people):
+                continue
+            derived_threads.append(name)
+            memory_content["unresolved"].append({
+                "thread": name,
+                "transition": "advanced",
+                "next_condition": str(payload.get("summary") or ""),
+                "evidence": "",
+                "derived": True,
+            })
+        if derived_threads:
+            warnings.append(
+                "以下线程按参与人共现判定为推进（代码派生）："
+                + "、".join(derived_threads[:5])
+            )
+
     document = archive.save_document(
         db, work_id, "chapter_memory", f"chapter:{chapter_index}", memory_content,
         markdown=render_chapter_memory(memory_content),
@@ -1516,8 +1624,6 @@ def apply_unified_output(
         schema_version=1,
         warnings=warnings,
     )
-    if not scenes:
-        warnings.append("scenes 为空，章节记忆标记为 draft")
 
     projection = {"scene": 0, "cognition": 0, "thread": 0, "state_delta": 0}
     projection_error = None
@@ -1545,22 +1651,6 @@ def apply_unified_output(
         archive.upsert_entity(db, work_id, canonical, aliases=[alias])
         aliases_applied += 1
 
-    known = {
-        entity["canonical_name"] for entity in archive.list_entities(db, work_id)
-    }
-    # Scene participants are characters by construction, so register them
-    # before validating relation targets. Relation endpoints are *not* trusted
-    # blindly — otherwise "relation to 方案/规则" would quietly become an entity.
-    participants: set[str] = set()
-    for scene in scenes:
-        participants.update(
-            str(name).strip() for name in (scene.get("who") or [])
-        )
-    for name in sorted(participants - known):
-        if not name:
-            continue
-        archive.upsert_entity(db, work_id, name)
-        known.add(name)
     changes: list[dict] = []
     skipped_rel = 0
     for row in rows:
@@ -1610,6 +1700,7 @@ def apply_unified_output(
         "applied": applied,
         "aliases": aliases_applied,
         "skipped_rel": skipped_rel,
+        "merged_keys": merged_keys,
     }
 ARCHIVE_UPDATE_MAX_PREVIOUS_CHARS = 60_000
 ARCHIVE_MODULE_TITLES = (

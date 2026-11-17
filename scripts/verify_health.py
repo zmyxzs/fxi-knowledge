@@ -37,7 +37,7 @@ def _ns_key(record: dict) -> tuple[str, str, str]:
     return "", subject, predicate
 
 
-def slot_convergence(db, work_id: str, protagonist: str) -> dict:
+def slot_convergence(db, work_id: str, protagonist: str, *, chapters: int = 0) -> dict:
     """Metric 1: fixed slots stay bounded; open-set namespaces are counted apart."""
     records = _canonical(db, work_id)
     char_slots: set[str] = set()
@@ -58,14 +58,19 @@ def slot_convergence(db, work_id: str, protagonist: str) -> dict:
         elif ns:
             other_subjects.add(f"{ns}:{subject}")
     duplicates = archive.find_canonical_duplicates(db, work_id)
+    # Abilities legitimately grow with the book, so the budget scales with
+    # length instead of pretending a long book keeps twelve skills.
+    ability_budget = [6, 12 + max(0, (chapters - 20) // 5)]
     return {
         "protagonist_char_slots": sorted(char_slots),
         "char_slot_count": len(char_slots),
         "char_slot_budget": DEFAULT_SLOT_BUDGET,
         "slot_converged": 0 < len(char_slots) <= DEFAULT_SLOT_BUDGET,
         "protagonist_abilities": len(ability_slots),
-        "ability_budget": [6, 12],
-        "abilities_within_budget": 6 <= len(ability_slots) <= 12,
+        "ability_budget": ability_budget,
+        "abilities_within_budget": (
+            ability_budget[0] <= len(ability_slots) <= ability_budget[1]
+        ),
         "protagonist_assets": len(asset_slots),
         "protagonist_relations": len(rel_targets),
         "namespaced_subjects": len(other_subjects),
@@ -163,7 +168,9 @@ def run(db_path: Path, work: str, protagonist: str) -> dict:
     report = {
         "work": work,
         "chapters_covered": [chapters[0], last] if chapters else [],
-        "slot_convergence": slot_convergence(db, work_id, protagonist),
+        "slot_convergence": slot_convergence(
+            db, work_id, protagonist, chapters=len(chapters),
+        ),
         "core_fact_survival": core_fact_survival(
             db, work_id, protagonist,
             seed_chapters=tuple(range(1, min(3, last) + 1)),
@@ -185,6 +192,7 @@ def main() -> int:
     print(json.dumps(report, ensure_ascii=False, indent=2))
     checks = {
         "slot_converged": report["slot_convergence"]["slot_converged"],
+        "abilities_within_budget": report["slot_convergence"]["abilities_within_budget"],
         "core_facts_survived": report["core_fact_survival"]["all_survived"],
         "threads_within_budget": report["thread_turnover"]["within_budget"],
         "threads_reused": (report["thread_turnover"]["reuse_rate"] or 0) >= 0.4,
@@ -198,4 +206,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 

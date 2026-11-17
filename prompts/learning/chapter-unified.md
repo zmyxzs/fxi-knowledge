@@ -83,7 +83,8 @@ thread：必填状态与参与人 → status:progressing;who:唐三,唐昊;summa
 4. `identity` / `status` 用 `add` / `remove` 维护，**不要**用 `set` 覆盖（会抹掉旧身份）。只有明确"身份被取代、且旧身份不再成立"时才用 `remove`。
 5. `location` / `realm_power` / `disguise` / `motivation` 用 `set`。
 6. 同一个 `(ns, sub, key)` 在本章内只能出现一次，多次变化取最终状态。
-7. `thread`：本章推进或收束已有线索时，必须复用 registry 里的线索名并给 `progressing` / `resolved`；只有真正的新线索才用 `open`。**不要为同一件事新起名字。**
-8. 不写正文没有明确交代的内容；不写作者视角的剧透；`ev` 必须逐字来自本章正文。
-9. 场景 3–8 个；每条 delta 都要有明确出处，凑不出来就不写。
-10. 状态类条目（等级、位置、伤势、进度）只走 `char` / `ability` / `asset` / `rel` / `cog`；世界规则、地名来历、组织构成、伏笔只走 `rule` / `map` / `thread`。同一事实只能出现在一个 ns 里。
+7. `thread`：**每章必须先扫描输入里的 `registry.open_threads`**。只要本章推进、阻碍或收束了其中某条已有线索，必须原样复用该 key 输出一行 `progressing` / `blocked` / `resolved`；**绝不允许对本章实际推进过的已有线索保持沉默**。只有开了新的长线悬念才用 `open`；当章就解决的小冲突不要建 thread。
+8. 不要为同一件事新起名字：已经注册的能力、物品、线索必须复用原写法（哪怕本章换了个说法）。
+9. 不写正文没有明确交代的内容；不写作者视角的剧透；`ev` 必须逐字来自本章正文。
+10. 场景 3–8 个；每条 delta 都要有明确出处，凑不出来就不写。
+11. 状态类条目（等级、位置、伤势、进度）只走 `char` / `ability` / `asset` / `rel` / `cog`；世界规则、地名来历、组织构成、伏笔只走 `rule` / `map` / `thread`。同一事实只能出现在一个 ns 里。

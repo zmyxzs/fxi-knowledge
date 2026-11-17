@@ -1931,55 +1931,71 @@ class KnowledgeServer:
                     usage["seconds"] = round(time.perf_counter() - started, 2)
                 return {"output": output, "usage": usage}
 
-            extractions = await archive_extraction.run_with_concurrency(
-                chapters, extract,
-                concurrency=self.memory_concurrency,
-                retries=self.memory_retries,
-            )
             results: list[dict] = []
-            for extraction in extractions:
-                chapter = extraction["item"]
-                chapter_index = chapter["chapter_index"]
-                if extraction["error"]:
+
+            def apply_extractions(batch: list[dict]) -> None:
+                for extraction in batch:
+                    chapter = extraction["item"]
+                    chapter_index = chapter["chapter_index"]
+                    if extraction["error"]:
+                        results.append({
+                            "chapter_index": chapter_index, "valid": False,
+                            "status": "failed", "error": extraction["error"],
+                        })
+                        continue
+                    payload = extraction["output"]
+                    try:
+                        if payload.get("kind") == "unified":
+                            applied = archive_extraction.apply_unified_output(
+                                self.db, row["id"], chapter_index,
+                                payload["output"],
+                                text=chapter["text"],
+                                prompt_version="1",
+                                model=self.llm_model,
+                                usage=payload["usage"],
+                            )
+                        else:
+                            applied = archive_extraction.apply_chapter_memory_output(
+                                self.db, row["id"], chapter_index, payload["output"],
+                                text=chapter["text"],
+                                prompt_name="chapter-memory",
+                                prompt_version="4",
+                                model=self.llm_model,
+                                usage=payload["usage"],
+                                state_to_canonical=self.state_to_canonical,
+                            )
+                    except Exception as exc:  # noqa: BLE001 - keep the batch alive
+                        results.append({
+                            "chapter_index": chapter_index, "valid": False,
+                            "status": "failed",
+                            "error": f"{type(exc).__name__}: {exc}",
+                        })
+                        continue
                     results.append({
-                        "chapter_index": chapter_index, "valid": False,
-                        "status": "failed", "error": extraction["error"],
+                        **applied,
+                        "status": "completed" if applied.get("valid") else "invalid",
+                        "attempts": extraction["attempts"],
+                        "usage": payload["usage"],
                     })
-                    continue
-                payload = extraction["output"]
-                try:
-                    if payload.get("kind") == "unified":
-                        applied = archive_extraction.apply_unified_output(
-                            self.db, row["id"], chapter_index,
-                            payload["output"],
-                            text=chapter["text"],
-                            prompt_version="1",
-                            model=self.llm_model,
-                            usage=payload["usage"],
-                        )
-                    else:
-                        applied = archive_extraction.apply_chapter_memory_output(
-                            self.db, row["id"], chapter_index, payload["output"],
-                            text=chapter["text"],
-                            prompt_name="chapter-memory",
-                            prompt_version="4",
-                            model=self.llm_model,
-                            usage=payload["usage"],
-                            state_to_canonical=self.state_to_canonical,
-                        )
-                except Exception as exc:  # noqa: BLE001 - keep the batch alive
-                    results.append({
-                        "chapter_index": chapter_index, "valid": False,
-                        "status": "failed",
-                        "error": f"{type(exc).__name__}: {exc}",
-                    })
-                    continue
-                results.append({
-                    **applied,
-                    "status": "completed" if applied.get("valid") else "invalid",
-                    "attempts": extraction["attempts"],
-                    "usage": payload["usage"],
-                })
+
+            if self.unified_extraction and self.memory_concurrency > 1:
+                # Waves: apply each wave before extracting the next one so the
+                # registry a chapter sees includes what the previous wave wrote.
+                for start in range(0, len(chapters), self.memory_concurrency):
+                    wave = chapters[start: start + self.memory_concurrency]
+                    batch = await archive_extraction.run_with_concurrency(
+                        wave, extract,
+                        concurrency=self.memory_concurrency,
+                        retries=self.memory_retries,
+                    )
+                    apply_extractions(batch)
+            else:
+                batch = await archive_extraction.run_with_concurrency(
+                    chapters, extract,
+                    concurrency=self.memory_concurrency,
+                    retries=self.memory_retries,
+                )
+                apply_extractions(batch)
             failed = [item for item in results if item["status"] == "failed"]
             if failed and len(failed) == len(results):
                 status = "failed"
