@@ -35,6 +35,9 @@ from fxi_novel.knowledge import archive  # noqa: E402
 MAX_CHAPTER_CHARS = 4_500
 CHUNK_MIN_CHARS = 2_000
 CHUNK_MAX_CHARS = 3_500
+MIN_TAIL_CHARS = 300
+# Front-matter files that are not story chapters.
+SKIP_TITLE_HINTS = ("简介", "目录", "版权", "作者的话")
 CHAPTER_PATTERN = re.compile(
     r"^\s*(第[零一二三四五六七八九十百千万\d]+[章节回])\s*(.*)$", re.MULTILINE,
 )
@@ -45,7 +48,11 @@ def read_book(source: Path) -> list[tuple[str, str]]:
     """Return ``(title, text)`` pairs from a directory or a single file."""
     if source.is_dir():
         files = sorted(
-            (path for path in source.iterdir() if path.suffix in {".txt", ".md"}),
+            (
+                path for path in source.iterdir()
+                if path.suffix in {".txt", ".md"}
+                and not any(hint in path.stem for hint in SKIP_TITLE_HINTS)
+            ),
             key=lambda path: path.name,
         )
         return [(path.stem, path.read_text(encoding="utf-8", errors="ignore"))
@@ -113,12 +120,37 @@ def split_oversized(title: str, text: str) -> list[tuple[str, str]]:
         size += len(paragraph)
     if buffer:
         chunks.append("\n\n".join(buffer))
+    chunks = _merge_short_chunks(chunks)
     if len(chunks) == 1:
         return [(title, chunks[0])]
     return [
         (f"{title}（{index}/{len(chunks)}）", chunk)
         for index, chunk in enumerate(chunks, start=1)
     ]
+
+
+def _merge_short_chunks(chunks: list[str]) -> list[str]:
+    """Fold fragments under MIN_TAIL_CHARS into a neighbour.
+
+    A 10-character chunk is never a chapter: it appears when a single paragraph
+    boundary lands right after a heading, and it wastes one LLM call.
+    """
+    merged = list(chunks)
+    while len(merged) > 1:
+        short = next(
+            (index for index, chunk in enumerate(merged)
+             if len(chunk) < MIN_TAIL_CHARS),
+            None,
+        )
+        if short is None:
+            break
+        if short == 0:
+            merged[1] = merged[0] + "\n\n" + merged[1]
+            merged.pop(0)
+        else:
+            merged[short - 1] = merged[short - 1] + "\n\n" + merged[short]
+            merged.pop(short)
+    return merged
 
 
 def pending_chapters(
@@ -142,9 +174,12 @@ def pending_chapters(
     with server.db.connection() as connection:
         sources = connection.execute(
             """
-            SELECT id, chapter_index, title FROM kb_source
-            WHERE work_id=? AND chapter_index IS NOT NULL
-            ORDER BY chapter_index
+            SELECT m.source_id AS id, m.chapter_index AS chapter_index,
+                   s.title AS title
+            FROM kb_source_meta AS m
+            JOIN source AS s ON s.id = m.source_id
+            WHERE m.work_id=? AND m.chapter_index IS NOT NULL
+            ORDER BY m.chapter_index
             """,
             (work_id,),
         ).fetchall()
@@ -171,10 +206,10 @@ def main() -> int:
 
     server = kb_server.KnowledgeServer(args.database)
     try:
-        server.create_work(args.work)
+        row = server.resolve_work(args.work)
     except ValueError:
-        pass
-    row = server.resolve_work(args.work)
+        server.create_work(args.work)
+        row = server.resolve_work(args.work)
     work_id = row["id"]
 
     if args.source is not None:
@@ -253,4 +288,5 @@ if __name__ == "__main__":
     if not os.environ.get("PYTHONIOENCODING"):
         os.environ["PYTHONIOENCODING"] = "utf-8"
     raise SystemExit(main())
+
 

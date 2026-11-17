@@ -256,6 +256,7 @@ CONTEXT_RESOLVED_GRACE = 3
 CONTEXT_HOT_COG_LIMIT = 6
 CONTEXT_RULE_LIMIT = 25
 CONTEXT_PANEL_VERBOSE_LIMIT = 12
+CONTEXT_TOTAL_BUDGET = 8_000
 CONTEXT_WARM_CHAR_BUDGET = 1_500
 
 
@@ -590,13 +591,14 @@ class ContextFunnel:
         used = 0
         truncated = False
         for section in sections:
-            if used + section["chars"] <= budget:
-                kept.append(f"## {section['label']}\n{section['text']}")
-                used += section["chars"]
+            block = f"## {section['label']}\n{section['text']}"
+            if used + len(block) <= budget:
+                kept.append(block)
+                used += len(block)
                 continue
             remain = budget - used
             if remain > 200:
-                kept.append(f"## {section['label']}\n{section['text'][:remain]}")
+                kept.append(f"## {section['label']}\n{section['text'][: remain - 20]}")
                 used = budget
             truncated = True
             break
@@ -1709,6 +1711,32 @@ class KnowledgeServer:
                 "chapter_memory", "上一章章节记忆", chapter_doc,
                 str(chapter_doc.get("content_markdown") or ""),
             ))
+
+        if funnel_report is not None:
+            # The funnel budget is only part of the prompt: the previous chapter
+            # summary is added on top, so trim the funnel until the *total* fits.
+            other_chars = sum(
+                len(text) for name, _, _, text in candidates
+                if name != "canonical_funnel"
+            )
+            # Leave slack for section headers so the assembled total stays capped.
+            allowed = max(3_000, CONTEXT_TOTAL_BUDGET - other_chars - 200)
+            if funnel_report["chars"] > allowed:
+                funnel_report = ContextFunnel(
+                    self.db, row["id"], chapter_index,
+                    protagonist=(
+                        str(profile.get("protagonist_name") or "")
+                        or self.protagonist or None
+                    ),
+                    max_chars=allowed,
+                ).render()
+                for position, (name, _, _, _) in enumerate(candidates):
+                    if name == "canonical_funnel":
+                        candidates[position] = (
+                            "canonical_funnel", "分热度档案",
+                            None, funnel_report["markdown"],
+                        )
+                        break
 
         storyline_doc = None
         storyline_end = -1
@@ -3634,6 +3662,9 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+
 
 
 

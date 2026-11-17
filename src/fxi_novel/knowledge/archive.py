@@ -1716,12 +1716,16 @@ def apply_canonical_rows(
                     f"stale change for {entry_key}: {chapter_index} < "
                     f"{existing['chapter_index']}"
                 )
-            collection = ns == "char" and op in {"add", "remove"}
+            collection = ns == "char" and op in {"add", "remove", "set"}
             if collection:
                 members = list((before or {}).get("members") or [])
+                if op == "set":
+                    # A "set" on a collection means "this is the whole new set":
+                    # split it, so one long value never becomes a single member.
+                    members = []
                 incoming = _split_members(str(unified.get("val") or ""))
                 members, member_changes = merge_identity_members(
-                    members, incoming, op=op,
+                    members, incoming, op="remove" if op == "remove" else "add",
                 )
                 for change in member_changes:
                     payload.setdefault("member_log", []).append(change)
@@ -1962,6 +1966,11 @@ def canonical_entries_for_entity(
 _CANONICAL_MODULE_PRIORITY = {
     "五": 5, "四": 4, "八": 3, "七": 2, "二": 2,
     "三": 1, "六": 1, "九": 1,
+    # Namespace priority for cross-slot conflicts: the same item is sometimes
+    # filed as both ability and asset (or map and rule). Relations and character
+    # facts are the most specific, generic lore the least.
+    "rel": 9, "char": 9, "cog": 7, "thread": 6, "ability": 5, "asset": 4,
+    "rule": 3, "map": 3,
 }
 
 
