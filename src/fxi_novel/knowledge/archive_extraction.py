@@ -1327,10 +1327,10 @@ ARCHIVE_MODULE_TITLES = (
 )
 
 
-def _archive_update_prompt() -> str:
+def _archive_update_prompt(prompt_name: str = "archive-update") -> str:
     from fxi_novel.project_paths import project_root
 
-    path = project_root() / "prompts" / "learning" / "archive-update.md"
+    path = project_root() / "prompts" / "learning" / f"{prompt_name}.md"
     return path.read_text(encoding="utf-8")
 
 
@@ -1535,6 +1535,7 @@ async def extract_archive_update_with_openai(
     reasoning_effort: str | None = None,
     max_tokens: int | None = None,
     usage: dict | None = None,
+    prompt_name: str = "archive-update",
 ) -> dict:
     url = base_url.rstrip("/") + "/chat/completions"
     payload = {
@@ -1550,7 +1551,7 @@ async def extract_archive_update_with_openai(
         ],
     }
     messages = [
-        {"role": "system", "content": _archive_update_prompt()},
+        {"role": "system", "content": _archive_update_prompt(prompt_name)},
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
     options = {

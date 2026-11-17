@@ -1453,3 +1453,55 @@ CODE                                FULL
 ```
 
 non-state 缺口：74 - 31 = 43 条（规则、伏笔、身份、态度类），仍需每 10 章批量叙事补。
+
+---
+
+## 26. 叙事剥离：archive-narrative 单章验证（2026-11-17）
+
+### 26.1 做法
+
+新增 prompt `prompts/learning/archive-narrative.md`：
+
+```text
+只输出 changes（规则 / 地图 / 势力 / 伏笔 / 已完结线 / 身份宣称）
+不输出整本九模块 markdown
+不输出任何状态条目（状态已由代码从 state_deltas 写入）
+开关 FXI_KB_ARCHIVE_PROMPT=archive-narrative
+```
+
+### 26.2 斗罗大陆第 1 章（1993 字）
+
+```text
+chapter_memory      8.1s   state_deltas 2 -> canonical 2/2，skipped 0
+archive-narrative   6.3s   13 条非状态 changes，955 completion token
+合计                14.4s
+canonical           15 条（2 状态 + 13 叙事）
+reconcile           1.0（2/2）
+```
+
+对照现行 `archive_update`：斗罗十章单章中位 ~32s、约 6900 completion token/章。
+**叙事剥离后单章 6.3s / 955 token，约 1/5 的时间、1/7 的 token。**
+
+### 26.3 产出质量抽查（第 1 章真实结果）
+
+```text
+斗罗大陆:大陆格局    = 天斗帝国与另一帝国两大帝国，法斯诺行省在西南
+圣魂村:名称由来      = 传说百年前走出过一位魂圣级别魂师
+唐门:精髓构成        = 暗器、毒药、轻功
+唐门:内外门差异      = 外门以机括类暗器为主，内门是真正的手法
+唐门:用毒规矩        = 毒药一般是外门才用
+玄天功:功法层级      = 一共九重
+唐昊:身世身份        = 唐三的父亲，妻子难产而死
+唐三:转世来历        = 唐门跳崖后转生为婴儿
+```
+
+key 全部是 `主体:字段`，没有模块号前缀；谓词比状态条目更稳定（"名称由来""地理位置""精髓构成"这类字段名）。
+
+### 26.4 仍未做
+
+```text
+批量：现在还是每章一次调用（K=1），要压到每 10 章一次
+key 漂移：narrative 的 key 与旧 archive_update 的 key 仍不完全一致
+嵌套对象：第 1 章出现 "唐三:玄天功境界 / 唐三:紫极魔瞳" 这类被模型归进状态的条目，
+          说明状态与叙事的边界仍有少量重叠，需要在 prompt 里再收紧
+```

@@ -1938,3 +1938,37 @@ def test_apply_state_deltas_keeps_direction_only_deltas(tmp_path) -> None:
     assert record["payload"]["value"] == "增加"
     assert record["payload"]["evidence"] == "他的身体变得结实了几分"
     db.close()
+
+
+def test_archive_narrative_prompt_is_used_and_applied(tmp_path, monkeypatch) -> None:
+    _STUB_CONTENT["chapter_memory"] = json.dumps({
+        "changes": [{
+            "module": "六", "info_type": "history", "op": "upsert",
+            "subject": "唐门", "predicate": "用毒规矩",
+            "value": "内门弟子很少用毒", "evidence": "内门嫡传弟子的暗器很少用毒",
+        }],
+    }, ensure_ascii=False)
+    monkeypatch.setattr(archive_extraction.httpx, "AsyncClient", _StubClient)
+    usage: dict = {}
+    output = asyncio.run(
+        archive_extraction.extract_archive_update_with_openai(
+            "（无原档案）", [{"chapter_index": 1, "text": "正文"}],
+            work_title="斗罗大陆", base_url="http://llm.invalid",
+            api_key="k", model="m", reasoning_effort="none",
+            usage=usage, prompt_name="archive-narrative",
+        ),
+    )
+    system_prompt = _StubClient.last_request["messages"][0]["content"]
+    assert "叙事整理器" in system_prompt
+    assert output["changes"][0]["subject"] == "唐门"
+
+    db = _db(tmp_path)
+    result = archive_extraction.apply_archive_update(
+        db, "w1", output, source_chapters=[1], previous_archive="（无原档案）",
+        skip_state_changes=True,
+    )
+    assert result["valid"] is True
+    assert result["changes_applied"]["applied"] == 1
+    records = archive.list_story_records(db, "w1", layer="canonical")
+    assert records[0]["entry_key"] == "唐门:用毒规矩"
+    db.close()

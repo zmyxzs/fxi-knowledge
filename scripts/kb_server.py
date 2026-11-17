@@ -290,6 +290,11 @@ class KnowledgeServer:
         self.state_to_canonical = (
             os.environ.get("FXI_KB_STATE_CANONICAL") or "0"
         ).strip() not in {"0", "", "false", "False"}
+        # archive-narrative asks only for non-state entries and no full archive
+        # rewrite, which is the cheap shape once state is written by code.
+        self.archive_prompt = (
+            os.environ.get("FXI_KB_ARCHIVE_PROMPT") or "archive-update"
+        ).strip()
         self.jobs: dict[str, dict] = self._load_jobs()
         self.db = Database(database)
         self.db.initialize()
@@ -1702,6 +1707,7 @@ class KnowledgeServer:
                         reasoning_effort=self.llm_reasoning_effort,
                         max_tokens=self.llm_max_tokens,
                         usage=usage,
+                        prompt_name=self.archive_prompt,
                     )
 
                 extraction = (await archive_extraction.run_with_concurrency(
@@ -1723,7 +1729,10 @@ class KnowledgeServer:
                     previous_archive=previous_archive,
                     model=self.llm_model,
                     usage=usage,
-                    skip_state_changes=self.state_to_canonical,
+                    skip_state_changes=(
+                        self.state_to_canonical
+                        or self.archive_prompt != "archive-update"
+                    ),
                 )
                 results.append({
                     "chapter_index": chapter["chapter_index"], **result,
