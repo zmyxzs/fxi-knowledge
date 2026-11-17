@@ -1579,3 +1579,24 @@ token    6755 -> 3688     （-45%）
 批量路径里的闭包 `extract(usage=usage, group=group)` 把第一个位置参数让给了 `usage`，
 `run_with_concurrency` 传入章节列表时直接覆盖成 list，导致 `usage.update` 抛错、
 整批 `partial` 且 0 token。已改为 `extract(_item=None, usage=..., group=...)`。
+
+---
+
+## 29. 健康检查脚本与基线（2026-11-17）
+
+新增 `scripts/verify_health.py`：只读数据库、零模型调用，输出 4 类不变量里的 3 类（第 4 类盲测需跑模型）。
+
+斗罗 ch1–10（新流程 K=1，112 条 canonical）基线：
+
+```text
+指标1 槽位收敛    FAIL  唐三 32 个 distinct predicate（预算 8）
+                        分裂样例：与唐昊的师徒关系 / 与唐昊的父子关系
+                                  与杰克的关系 / 与老杰克
+                                  修炼进度 / 修炼状态 / 修炼方向 / 修炼背景
+                                  前世出身 / 前世身份 / 出身
+指标2 核心设定存活 PASS  第 1–3 章 32 条 key，在 at_chapter=5 与 10 全部存活（100%）
+指标3 线程流转    FAIL  10 章 21 条线程，只有 2 条被复用（9.5%），resolved 0 条
+指标4 重复组      PASS  0 组（但这是"字符串精确匹配"的假阳性，见 §23）
+```
+
+结论：**key 不收敛 + 线程不连** 是当前两个真实的系统性缺陷，"吃书"目前还没发生（因为 key 各自独立），但一旦收敛到固定槽位、不区分 set/add 就会立刻发生。
