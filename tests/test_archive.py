@@ -2000,3 +2000,33 @@ def test_narrative_mode_skips_state_like_changes(tmp_path) -> None:
     assert keys == ["玄天功:功法总纲"]
     assert any("属于状态条目" in warning for warning in result["warnings"])
     db.close()
+
+
+def test_apply_archive_narrative_batch_groups_by_chapter(tmp_path) -> None:
+    db = _db(tmp_path)
+    output = {"changes": [
+        {"chapter_index": 1, "module": "二", "info_type": "rule",
+         "subject": "玄天功", "predicate": "功法总纲", "value": "共九重",
+         "evidence": "玄天功一共九重"},
+        {"chapter_index": 2, "module": "三", "info_type": "history",
+         "subject": "圣魂村", "predicate": "地名来历", "value": "百年前出过魂圣",
+         "evidence": "传说百年前"},
+        {"chapter_index": 9, "module": "三", "info_type": "history",
+         "subject": "越界", "predicate": "不在本批", "value": "x",
+         "evidence": "x"},
+    ]}
+    result = archive_extraction.apply_archive_narrative_batch(
+        db, "w1", output, source_chapters=[1, 2],
+        previous_archive="（无原档案）",
+    )
+    assert result["valid"] is True
+    assert result["changes_applied"]["applied"] == 2
+    assert result["changes_applied"]["skipped"] == 1
+    assert sorted(result["applied_by_chapter"]) == [1, 2]
+    assert any("不在本批范围内" in warning for warning in result["warnings"])
+    records = {
+        record["entry_key"]: record["chapter_index"]
+        for record in archive.list_story_records(db, "w1", layer="canonical")
+    }
+    assert records == {"玄天功:功法总纲": 1, "圣魂村:地名来历": 2}
+    db.close()

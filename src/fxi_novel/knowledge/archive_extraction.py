@@ -1551,6 +1551,72 @@ def apply_archive_update(
     }
 
 
+def apply_archive_narrative_batch(
+    db: Any, work_id: str, output: dict, *,
+    source_chapters: list[int], previous_archive: str = "",
+    prompt_name: str = "archive-narrative",
+    prompt_version: str = "1", model: str | None = None,
+    usage: dict | None = None,
+) -> dict:
+    """Apply one narrative call that may cover several chapters at once."""
+    from . import archive
+
+    issues = validate_archive_update(output, previous_archive)
+    warnings = archive_update_warnings(output, previous_archive)
+    allowed = [int(chapter) for chapter in source_chapters]
+    allowed_set = set(allowed)
+    changes = output.get("changes") or []
+    valid_changes, change_warnings = filter_archive_update_changes(
+        changes, None, narrative_only=True,
+    )
+    warnings.extend(change_warnings)
+    grouped: dict[int, list[dict]] = {}
+    unattributed = 0
+    for change in valid_changes:
+        try:
+            chapter = int(change.get("chapter_index"))
+        except (TypeError, ValueError):
+            chapter = None
+        if chapter is None or chapter not in allowed_set:
+            unattributed += 1
+            continue
+        grouped.setdefault(chapter, []).append(change)
+    if unattributed:
+        warnings.append(
+            f"{unattributed} 条 change 的 chapter_index 不在本批范围内，已跳过"
+        )
+    totals = {"applied": 0, "archived": 0, "deleted": 0, "skipped": unattributed}
+    applied_by_chapter: dict[int, dict] = {}
+    for chapter in sorted(grouped):
+        result = archive.apply_archive_changes(
+            db, work_id, chapter, grouped[chapter], origin="archive_narrative",
+        )
+        applied_by_chapter[chapter] = result
+        for key in ("applied", "archived", "deleted"):
+            totals[key] += int(result.get(key) or 0)
+    document = archive.save_document(
+        db, work_id, "long_term_archive", "main", output,
+        markdown=str(output.get("archive") or "") or previous_archive,
+        source_chapters=allowed,
+        status="active" if not issues else "draft",
+        prompt_name=prompt_name,
+        prompt_version=prompt_version,
+        model=model,
+        schema_version=1,
+        warnings=warnings,
+        usage=usage,
+    )
+    return {
+        "valid": not issues,
+        "issues": issues,
+        "warnings": warnings,
+        "document": document,
+        "changes_applied": totals,
+        "applied_by_chapter": applied_by_chapter,
+        "chapters": allowed,
+    }
+
+
 async def extract_archive_update_with_openai(
     previous_archive: str,
     chapters: list[dict],

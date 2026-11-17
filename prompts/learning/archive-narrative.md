@@ -18,6 +18,7 @@
 {
   "changes": [
     {
+      "chapter_index": 1,
       "module": "一|二|三|四|六|七|八|九",
       "info_type": "rule|history",
       "op": "upsert|archive|delete",
@@ -29,6 +30,8 @@
   ]
 }
 ```
+
+`new_chapters` 可能包含多章：每条 change 必须用 `chapter_index` 标明它来自哪一章，只能填输入里出现过的章节号。
 
 ## 只写这些（非状态）
 

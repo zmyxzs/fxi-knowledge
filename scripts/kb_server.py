@@ -295,6 +295,11 @@ class KnowledgeServer:
         self.archive_prompt = (
             os.environ.get("FXI_KB_ARCHIVE_PROMPT") or "archive-update"
         ).strip()
+        # Narrative mode can cover several chapters in one call: it only emits
+        # non-state entries, so chapters no longer depend on each other.
+        self.archive_batch = max(
+            1, min(20, int(os.environ.get("FXI_KB_ARCHIVE_BATCH", "10")))
+        )
         self.jobs: dict[str, dict] = self._load_jobs()
         self.db = Database(database)
         self.db.initialize()
@@ -1692,6 +1697,10 @@ class KnowledgeServer:
                     )["compiled_archive_markdown"]
                 else:
                     previous_archive = "（无原长期档案，这是首次建档）"
+            if self.archive_prompt != "archive-update" and self.archive_batch > 1:
+                return await self._run_archive_narrative_batches(
+                    row, chapters, previous_archive,
+                )
             results = []
             for chapter in chapters:
                 usage: dict = {}
@@ -1760,6 +1769,74 @@ class KnowledgeServer:
                 "status": "failed", "mode": "archive_update",
                 "error": f"{type(exc).__name__}: {exc}",
             }
+
+    async def _run_archive_narrative_batches(
+        self, row: dict, chapters: list[dict], previous_archive: str,
+    ) -> dict:
+        """One narrative call per K chapters; state is already in canonical."""
+        size = self.archive_batch
+        groups = [
+            chapters[index: index + size]
+            for index in range(0, len(chapters), size)
+        ]
+        results = []
+        for group in groups:
+            chapter_indexes = [chapter["chapter_index"] for chapter in group]
+            usage: dict = {}
+            started = time.perf_counter()
+
+            async def extract(_item: Any = None, usage: dict = usage, group: list = group) -> dict:
+                return await archive_extraction.extract_archive_update_with_openai(
+                    previous_archive, group,
+                    work_title=row["title"],
+                    base_url=self.llm_base_url,
+                    api_key=self.llm_api_key,
+                    model=self.llm_model,
+                    reasoning_effort=self.llm_reasoning_effort,
+                    max_tokens=self.llm_max_tokens,
+                    usage=usage,
+                    prompt_name=self.archive_prompt,
+                )
+
+            extraction = (await archive_extraction.run_with_concurrency(
+                [group], extract, concurrency=1, retries=self.memory_retries,
+            ))[0]
+            usage["seconds"] = round(time.perf_counter() - started, 2)
+            if extraction["error"]:
+                results.append({
+                    "chapters": chapter_indexes, "valid": False,
+                    "issues": [extraction["error"]], "usage": usage,
+                })
+                break
+            result = archive_extraction.apply_archive_narrative_batch(
+                self.db, row["id"], extraction["output"],
+                source_chapters=chapter_indexes,
+                previous_archive=previous_archive,
+                prompt_name=self.archive_prompt,
+                model=self.llm_model,
+                usage=usage,
+            )
+            results.append({"chapters": chapter_indexes, **result, "usage": usage})
+            if not result.get("valid"):
+                break
+            previous_archive = str(
+                (extraction["output"].get("archive")
+                 if isinstance(extraction["output"], dict) else "") or ""
+            ) or previous_archive
+        status = (
+            "completed"
+            if len(results) == len(groups) and all(item.get("valid") for item in results)
+            else "partial"
+        )
+        return {
+            "status": status, "mode": "archive_update",
+            "batches": results, "batch_size": size,
+            "chapters_done": sum(
+                len(item.get("applied_by_chapter") or {}) for item in results
+                if item.get("valid")
+            ),
+            **results[-1],
+        }
 
     def _chapter_inputs(
         self, knowledge: Any, row: dict, ids: list[str], *,
