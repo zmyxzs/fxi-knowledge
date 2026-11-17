@@ -580,6 +580,7 @@ def overlay_canonical_rows(
         }
     for entry_key, row in merged.items():
         row.setdefault("overlay", None)
+        row["overlay_source"] = "canon" if row.get("overlay") is None else "fanon"
         merged[entry_key] = row
     return list(merged.values())
 
@@ -600,6 +601,10 @@ def overlay_scene_records(
         db, overlay["parent_id"], max_chapter=overlay["divergence_chapter"],
         participant=participant, limit=10000,
     )
+    for item in base:
+        item["origin"] = "canon"
+    for item in items:
+        item["origin"] = "fanon"
     seen = {(item.get("chapter"), item.get("name")) for item in base}
     combined = base + [
         item for item in items
@@ -2305,10 +2310,56 @@ def count_scene_records(
     db: Any, work_id: str, *, chapter_index: int | None = None,
     max_chapter: int | None = None, participant: str | None = None,
 ) -> int:
+    if work_overlay(db, work_id) is not None:
+        return len(overlay_scene_records(
+            db, work_id, max_chapter=max_chapter, participant=participant,
+            limit=10000,
+        ))
     return _derived_rows(
         db, work_id, "scene", chapter_index=chapter_index,
         max_chapter=max_chapter, participant=participant, count=True,
     )
+
+
+def _canonical_cog_items(
+    db: Any, work_id: str, *, max_chapter: int | None, holder: str | None,
+) -> list[dict]:
+    """Cognition read from canonical ns=cog rows (overlay-aware).
+
+    Reading canonical first keeps /api/knowledge consistent with /api/entity:
+    a derivative book inherits the canon information gaps up to its fork point
+    instead of reporting knowledge=0.
+    """
+    items: list[dict] = []
+    for row in overlay_canonical_rows(db, work_id, max_chapter):
+        payload = row.get("payload") or {}
+        if str(payload.get("ns") or "") != "cog":
+            continue
+        subject = str(payload.get("subject") or "")
+        if holder and subject != holder:
+            continue
+        raw_value = str(payload.get("value") or "")
+        fields = _parse_delimited_value(raw_value)
+        content = raw_value
+        for prefix in ("type:", "content:", "value:"):
+            while content.lower().startswith(prefix):
+                content = content[len(prefix):].strip()
+                if ";" in content and content.split(";", 1)[0].strip() in {
+                    "judgment", "known_secret", "false_belief", "blind_spot",
+                }:
+                    content = content.split(";", 1)[1].strip()
+        items.append({
+            "holder": subject,
+            "type": str(payload.get("type") or fields.get("type") or "judgment"),
+            "content": content,
+            "audience": [subject] if subject else [],
+            "chapter": row.get("chapter_index"),
+            "evidence": payload.get("evidence"),
+            "source_document_id": None,
+            "origin": "canon" if row.get("overlay_source") == "canon" else "fanon",
+        })
+    items.sort(key=lambda item: int(item.get("chapter") or 0))
+    return items
 
 
 def list_cognition_records(
@@ -2316,28 +2367,11 @@ def list_cognition_records(
     max_chapter: int | None = None, holder: str | None = None,
     limit: int = 100, offset: int = 0,
 ) -> list[dict]:
-    if work_overlay(db, work_id) is not None:
-        # Overlay books inherit canon cognition through the canonical layer.
-        items: list[dict] = []
-        for row in overlay_canonical_rows(db, work_id, max_chapter):
-            payload = row.get("payload") or {}
-            if str(payload.get("ns") or "") != "cog":
-                continue
-            subject = str(payload.get("subject") or "")
-            if holder and subject != holder:
-                continue
-            items.append({
-                "holder": subject,
-                "type": _parse_delimited_value(
-                    str(payload.get("value") or ""),
-                ).get("type", "judgment"),
-                "content": payload.get("value"),
-                "audience": [subject],
-                "chapter": row.get("chapter_index"),
-                "evidence": payload.get("evidence"),
-                "source_document_id": None,
-            })
-        return items[offset: offset + limit]
+    canonical_items = _canonical_cog_items(
+        db, work_id, max_chapter=max_chapter, holder=holder,
+    )
+    if canonical_items:
+        return canonical_items[offset: offset + limit]
     rows = _derived_rows(
         db, work_id, "cognition", chapter_index=chapter_index,
         max_chapter=max_chapter, json_path="$.holder",
@@ -2362,6 +2396,13 @@ def count_cognition_records(
     db: Any, work_id: str, *, chapter_index: int | None = None,
     max_chapter: int | None = None, holder: str | None = None,
 ) -> int:
+    # Same source as list_cognition_records, so the count never disagrees with
+    # the list it describes (canonical first, evidence as the fallback).
+    canonical_items = _canonical_cog_items(
+        db, work_id, max_chapter=max_chapter, holder=holder,
+    )
+    if canonical_items:
+        return len(canonical_items)
     return _derived_rows(
         db, work_id, "cognition", chapter_index=chapter_index,
         max_chapter=max_chapter, json_path="$.holder",
@@ -2369,10 +2410,9 @@ def count_cognition_records(
     )
 
 
-def list_thread_records(
-    db: Any, work_id: str, *, chapter_index: int | None = None,
-    max_chapter: int | None = None, entity: str | None = None,
-    limit: int = 100, offset: int = 0,
+def _thread_row_items(
+    db: Any, work_id: str, *, chapter_index: int | None,
+    max_chapter: int | None, origin: str | None = None,
 ) -> list[dict]:
     rows = _derived_rows(
         db, work_id, "thread", chapter_index=chapter_index,
@@ -2381,10 +2421,6 @@ def list_thread_records(
     items = []
     for row in rows:
         payload = json.loads(row["payload_json"] or "{}")
-        if entity:
-            text = json.dumps(payload, ensure_ascii=False)
-            if entity not in text:
-                continue
         items.append({
             "thread": payload.get("thread"),
             "transition": payload.get("transition"),
@@ -2392,7 +2428,40 @@ def list_thread_records(
             "chapter": row["chapter_index"],
             "evidence": payload.get("evidence"),
             "source_document_id": payload.get("source_document_id"),
+            "origin": origin,
         })
+    return items
+
+
+def list_thread_records(
+    db: Any, work_id: str, *, chapter_index: int | None = None,
+    max_chapter: int | None = None, entity: str | None = None,
+    limit: int = 100, offset: int = 0,
+) -> list[dict]:
+    items = _thread_row_items(
+        db, work_id, chapter_index=chapter_index, max_chapter=max_chapter,
+        origin="fanon",
+    )
+    overlay = work_overlay(db, work_id)
+    if overlay is not None:
+        # Inherited canon threads up to the fork stay visible to the derivative.
+        inherited = _thread_row_items(
+            db, overlay["parent_id"], chapter_index=None,
+            max_chapter=overlay["divergence_chapter"], origin="canon",
+        )
+        seen = {(item["thread"], item["chapter"], item["transition"]) for item in items}
+        items = [
+            item for item in inherited
+            if (item["thread"], item["chapter"], item["transition"]) not in seen
+        ] + items
+    if entity:
+        filtered = []
+        for item in items:
+            text = json.dumps(item, ensure_ascii=False, default=str)
+            if entity in text:
+                filtered.append(item)
+        items = filtered
+    items.sort(key=lambda item: int(item.get("chapter") or 0))
     return items[offset:offset + limit]
 
 
@@ -2400,6 +2469,11 @@ def count_thread_records(
     db: Any, work_id: str, *, chapter_index: int | None = None,
     max_chapter: int | None = None, entity: str | None = None,
 ) -> int:
+    if work_overlay(db, work_id) is not None or entity is not None:
+        return len(list_thread_records(
+            db, work_id, chapter_index=chapter_index,
+            max_chapter=max_chapter, entity=entity, limit=100000,
+        ))
     if entity is None:
         return _derived_rows(
             db, work_id, "thread", chapter_index=chapter_index,
@@ -3266,6 +3340,10 @@ def audit_draft(
                         "detail": f"{unit} 支出 {spend}，当前账面 {balance}",
                     })
     return {"passed": not violations, "violations": violations}
+
+
+
+
 
 
 

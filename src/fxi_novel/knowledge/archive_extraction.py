@@ -1739,6 +1739,9 @@ def apply_unified_output(
         if row["ns"] == "thread":
             payload.update(_parse_thread_value(row["val"]))
             payload["status"] = row["op"]
+        if row["ns"] == "cog":
+            # Cleaning strips the "type:" prefix, so keep the type explicitly.
+            payload["type"] = _parse_cog_type(row["val"])
         changes.append({
             "entry_key": key,
             "subject": row["sub"],
@@ -2367,6 +2370,8 @@ async def extract_storyline_network_with_openai(
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"]
     return parse_storyline_network_output(content)
+
+
 
 
 

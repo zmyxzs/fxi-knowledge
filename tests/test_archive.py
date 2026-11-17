@@ -2412,3 +2412,89 @@ def test_entity_masker_replaces_people_and_skills(tmp_path) -> None:
 
 
 
+
+
+def test_knowledge_prefers_canonical_cog(tmp_path) -> None:
+    db = _db(tmp_path)
+    archive_extraction.apply_unified_output(db, "w1", 5, {
+        "scenes": [{"name": "s", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [{"ns": "cog", "sub": "唐三", "key": "身世秘密", "op": "set",
+                    "val": "type:known_secret;只有他自己知道", "ev": "e"}],
+    }, text="t")
+    items = archive.list_cognition_records(db, "w1")
+    assert len(items) == 1, items
+    assert items[0]["type"] == "known_secret"
+    assert items[0]["content"] == "只有他自己知道"
+    assert archive.count_cognition_records(db, "w1") == 1
+    db.close()
+
+
+def test_fanon_inherits_knowledge_and_marks_origin(tmp_path) -> None:
+    db = _db(tmp_path)
+    with db.transaction() as connection:
+        connection.execute(
+            "INSERT INTO knowledge_project(id, title, space, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("canon", "原著", "writing", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+        )
+        connection.execute(
+            "INSERT INTO knowledge_project(id, title, space, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("fanon3", "同人三", "writing", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+        )
+    archive_extraction.apply_unified_output(db, "canon", 5, {
+        "scenes": [{"name": "s", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [{"ns": "cog", "sub": "唐三", "key": "双生武魂", "op": "set",
+                    "val": "type:known_secret;只有父亲知情", "ev": "e"}],
+    }, text="t")
+    archive_extraction.apply_unified_output(db, "canon", 40, {
+        "scenes": [{"name": "s2", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [{"ns": "cog", "sub": "唐三", "key": "未来剧情", "op": "set",
+                    "val": "type:known_secret;不该出现在同人里", "ev": "e"}],
+    }, text="t")
+    archive.set_work_profile(db, "fanon3", parent_work_id="canon",
+                             divergence_chapter=20)
+    items = archive.list_cognition_records(db, "fanon3")
+    contents = [item["content"] for item in items]
+    assert "只有父亲知情" in contents
+    assert "不该出现在同人里" not in contents
+    assert all(item["origin"] in {"canon", "fanon"} for item in items)
+    assert archive.count_cognition_records(db, "fanon3") == len(items)
+    db.close()
+
+
+def test_masker_covers_places_and_factions_from_text(tmp_path) -> None:
+    import importlib.util
+    import pathlib
+
+    server_path = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "kb_server.py"
+    spec = importlib.util.spec_from_file_location("kb_server_module2", server_path)
+    kb_server = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(kb_server)
+
+    db = _db(tmp_path)
+    archive_extraction.apply_unified_output(db, "w2", 1, {
+        "scenes": [{"name": "s", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [
+            {"ns": "char", "sub": "唐三", "key": "location", "op": "set",
+             "val": "圣魂村", "ev": "e"},
+            {"ns": "char", "sub": "唐三", "key": "identity", "op": "set",
+             "val": "唐门外门弟子", "ev": "e"},
+        ],
+    }, text="t")
+    archive.set_work_profile(db, "w2", protagonist_name="唐三")
+    masker = kb_server.EntityMasker(db, "w2")
+    masked = masker.mask("唐三在圣魂村修炼唐门功法")
+    assert "[主角]" in masked
+    assert "圣魂村" not in masked and "唐门" not in masked
+    assert any(code.startswith("[地点") for code in masker.mapping.values())
+    assert any(code.startswith("[势力") for code in masker.mapping.values())
+    db.close()

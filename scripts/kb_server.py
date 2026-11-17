@@ -267,11 +267,39 @@ def _split_names(value: Any) -> list[str]:
     return parts
 
 
+PLACE_SUFFIXES = (
+    "村", "城", "镇", "森林", "山脉", "行省", "大陆", "草原", "沙漠",
+    "峡谷", "岛", "峰", "谷", "关", "省", "州", "府", "县", "庄园",
+    "平原", "沼泽", "冰原", "遗迹", "祭坛", "后山", "山",
+)
+ORG_SUFFIXES = (
+    "门", "殿", "宗", "帮", "会", "阁", "学院", "书院", "军团", "公会",
+    "教会", "盟", "家族", "堂", "派", "府", "塔", "楼",
+)
+PLACE_PATTERN = re.compile(
+    r"[\u4e00-\u9fa5]{1,6}(?:" + "|".join(ORG_SUFFIXES + PLACE_SUFFIXES) + r")"
+)
+# Generic words the suffix scan would otherwise promote into the legend.
+MASK_STOPWORDS = frozenset({
+    "食堂", "大门", "大殿", "学院", "村口", "山顶", "后山", "山", "城", "村",
+    "镇", "府", "关", "房间", "院子", "大门外", "小山村", "房间内", "山包",
+    "前门", "后门", "门口", "公门", "会", "门",
+})
+# Fragments that start like a real name but are descriptions, not proper nouns.
+MASK_NAME_PREFIX_SKIP = (
+    "前世", "本章", "当前", "自身", "自己", "外门", "内门", "这个", "某个",
+    "整个", "全", "半", "两", "三", "四", "五", "六", "七", "八", "九", "十",
+)
+
+
 class EntityMasker:
     """Replace proper nouns with stable structural codes for de-identified beats.
 
     Order matters: longer names are replaced first so "唐三" never eats a part of
-    "唐三藏", and the protagonist is always [主角].
+    "唐三藏", and the protagonist is always [主角]. Place and organization names
+    are harvested from map rows, from ``char:*:location`` values and from the
+    entity table, because canon often mentions "圣魂村" or "唐门" only inside a
+    location string rather than as a dedicated map key.
     """
 
     def __init__(self, db: Any, work_id: str) -> None:
@@ -282,16 +310,28 @@ class EntityMasker:
         abilities: list[str] = []
         assets: list[str] = []
         places: list[str] = []
+        orgs: list[str] = []
         for row in archive.overlay_canonical_rows(db, work_id):
             payload = row.get("payload") or {}
             ns = str(payload.get("ns") or "")
             subject = str(payload.get("subject") or "").strip()
             key = str(payload.get("predicate") or "").strip()
+            value = str(payload.get("value") or "").strip()
             if ns == "char":
                 # Only the subject is a person: slot names like identity or
                 # voiceprint must never enter the cast list.
                 if subject and subject not in people:
                     people.append(subject)
+                if key == "location":
+                    for name, slot in _harvest_place_names(value):
+                        bucket = places if slot == "place" else orgs
+                        if name not in bucket:
+                            bucket.append(name)
+                elif key == "identity":
+                    for name, slot in _harvest_place_names(value, org_only=True):
+                        bucket = places if slot == "place" else orgs
+                        if name not in bucket:
+                            bucket.append(name)
             elif ns == "rel":
                 for name in (subject, key):
                     if name and name not in people:
@@ -301,7 +341,28 @@ class EntityMasker:
             elif ns == "asset" and key:
                 assets.append(key)
             elif ns == "map" and key:
-                places.append(key)
+                for name, slot in _harvest_place_names(key):
+                    bucket = places if slot == "place" else orgs
+                    if name not in bucket and name not in people:
+                        bucket.append(name)
+        for entity in archive.list_entities(db, work_id):
+            name = str(entity.get("canonical_name") or "").strip()
+            if not name or name in people:
+                continue
+            for candidate, slot in _harvest_place_names(name):
+                bucket = places if slot == "place" else orgs
+                if candidate not in bucket:
+                    bucket.append(candidate)
+        parent = archive.work_overlay(db, work_id)
+        if parent is not None:
+            for entity in archive.list_entities(db, parent["parent_id"]):
+                name = str(entity.get("canonical_name") or "").strip()
+                if not name or name in people:
+                    continue
+                for candidate, slot in _harvest_place_names(name):
+                    bucket = places if slot == "place" else orgs
+                    if candidate not in bucket:
+                        bucket.append(candidate)
         if not self.protagonist and people:
             self.protagonist = people[0]
         if self.protagonist:
@@ -313,8 +374,18 @@ class EntityMasker:
             self.mapping.setdefault(name, f"[能力{index}]")
         for index, name in enumerate(dict.fromkeys(assets), start=1):
             self.mapping.setdefault(name, f"[道具{index}]")
-        for index, name in enumerate(dict.fromkeys(places), start=1):
+        places = [
+            name for name in _drop_contained_names(list(dict.fromkeys(places)))
+            if name not in people
+        ]
+        orgs = [
+            name for name in _drop_contained_names(list(dict.fromkeys(orgs)))
+            if name not in people and name not in places
+        ]
+        for index, name in enumerate(places, start=1):
             self.mapping.setdefault(name, f"[地点{index}]")
+        for index, name in enumerate(orgs, start=1):
+            self.mapping.setdefault(name, f"[势力{index}]")
         self._pattern = (
             re.compile("|".join(
                 re.escape(name)
@@ -332,6 +403,64 @@ class EntityMasker:
 
     def legend(self) -> dict[str, str]:
         return dict(sorted(self.mapping.items(), key=lambda item: item[1]))
+
+
+def _harvest_place_names(text: str, *, org_only: bool = False) -> list[tuple[str, str]]:
+    """Pull place/organization names out of free text or a map/location value.
+
+    "圣魂村" and "唐门" usually live inside a location or identity string rather
+    than in a dedicated map key, so the masker reads them out by suffix.
+    ``org_only`` is used for identity strings, where only faction names like
+    唐门 or 武魂殿 make sense and stray place fragments must not leak in.
+    """
+    results: list[tuple[str, str]] = []
+    cleaned = str(text or "").strip()
+    if not cleaned:
+        return results
+    candidates: list[str] = []
+    for match in PLACE_PATTERN.finditer(cleaned):
+        chunk = match.group(0)
+        variants = [chunk]
+        # "唐门外门" only matches as a whole, but the faction is "唐门", so add
+        # every shorter prefix that also ends on a known suffix.
+        for index in range(2, len(chunk)):
+            prefix = chunk[:index]
+            if any(prefix.endswith(suffix) for suffix in ORG_SUFFIXES + PLACE_SUFFIXES):
+                variants.append(prefix)
+        for name in variants:
+            # "圣魂村村" happens when the text continues with a suffix character.
+            while len(name) > 3 and name[-1] == name[-2]:
+                name = name[:-1]
+            if len(name) < 2 or name in MASK_STOPWORDS:
+                continue
+            if any(name.startswith(prefix) for prefix in MASK_NAME_PREFIX_SKIP):
+                continue
+            is_org = any(name.endswith(suffix) for suffix in ORG_SUFFIXES)
+            if org_only and (not is_org or len(name) > 4):
+                continue
+            if name not in candidates:
+                candidates.append(name)
+    # A longer capture that merely contains a shorter real name is noise.
+    for name in candidates:
+        if any(
+            other != name and other in name and len(other) >= 2
+            for other in candidates
+        ):
+            continue
+        slot = "org" if any(name.endswith(suffix) for suffix in ORG_SUFFIXES) else "place"
+        results.append((name, slot))
+    return results
+
+
+def _drop_contained_names(names: list[str]) -> list[str]:
+    """Keep the shortest form when one candidate is a substring of another."""
+    kept: list[str] = []
+    for name in names:
+        if any(other != name and other in name for other in names):
+            continue
+        if name not in kept:
+            kept.append(name)
+    return kept
 
 
 def _letter(index: int) -> str:
@@ -3153,6 +3282,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 
