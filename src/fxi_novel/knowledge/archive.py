@@ -1338,6 +1338,29 @@ def entity_alias_map(db: Any, work_id: str) -> dict[str, str]:
     return mapping
 
 
+def _split_members(value: str) -> list[str]:
+    """Split a member list without breaking parenthetical groups.
+
+    "七舍舍长（自任、兼老大）" must stay one member; splitting on every comma
+    produced "七舍舍长（自任" plus "兼老大）" in the first fifty-chapter run.
+    """
+    parts: list[str] = []
+    buffer: list[str] = []
+    depth = 0
+    for char in str(value or ""):
+        if char in "（(":
+            depth += 1
+        elif char in "）)":
+            depth = max(0, depth - 1)
+        if char in "、,，;" and depth == 0:
+            parts.append("".join(buffer).strip())
+            buffer = []
+            continue
+        buffer.append(char)
+    parts.append("".join(buffer).strip())
+    return [part for part in parts if part]
+
+
 def apply_canonical_rows(
     db: Any, work_id: str, chapter_index: int, rows: list[dict],
     *, origin: str = "chapter_unified",
@@ -1382,7 +1405,7 @@ def apply_canonical_rows(
             if collection:
                 members = list((before or {}).get("members") or [])
                 value = str(unified.get("val") or "").strip()
-                for part in value.replace("、", ",").replace("，", ",").split(","):
+                for part in _split_members(value):
                     part = part.strip()
                     if not part:
                         continue
@@ -2025,6 +2048,17 @@ def _relation_target(entity: str, field: str) -> str:
     return match.group(1).strip() if match else ""
 
 
+def _parse_delimited_value(value: str) -> dict[str, str]:
+    """Parse the flat ``k:v;k:v`` value convention used by unified rows."""
+    fields: dict[str, str] = {}
+    for part in str(value or "").split(";"):
+        if ":" not in part:
+            continue
+        name, _, content = part.partition(":")
+        fields[name.strip().lower()] = content.strip()
+    return fields
+
+
 def list_relation_records(
     db: Any, work_id: str, *, from_name: str | None = None,
     to_name: str | None = None, limit: int = 100, offset: int = 0,
@@ -2067,6 +2101,24 @@ def list_relation_records(
                 payload.get("to") or payload.get("value"),
                 row["chapter_index"], payload.get("evidence"),
             )
+
+    # Unified extraction stores relations as ns=rel canonical rows
+    # (entry_key rel:{from}:{to}, value "surface:师徒;attitude:敬重"). They must
+    # be visible here or every new-book relation query silently returns nothing.
+    for record in list_story_records(
+        db, work_id, layer="canonical", status="active",
+    ):
+        payload = record["payload"]
+        if str(payload.get("ns") or "") != "rel":
+            continue
+        fields = _parse_delimited_value(str(payload.get("value") or ""))
+        add_item(
+            str(payload.get("subject") or "").strip(),
+            str(payload.get("predicate") or "").strip(),
+            fields.get("surface") or "关系",
+            payload.get("value"), record.get("chapter_index"),
+            payload.get("evidence"),
+        )
 
     for record in list_story_records(
         db, work_id, layer="canonical", status="active",

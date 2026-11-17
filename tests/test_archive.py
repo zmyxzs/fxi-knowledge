@@ -2201,3 +2201,29 @@ def test_registry_orders_by_recency_and_drops_resolved(tmp_path) -> None:
     registry = archive_extraction.build_unified_registry(db, "w1")
     assert registry["open_threads"] == ["新线索"]
     db.close()
+
+
+def test_relation_query_sees_unified_ns_rel_rows(tmp_path) -> None:
+    db = _db(tmp_path)
+    archive.upsert_entity(db, "w1", "唐三")
+    archive.upsert_entity(db, "w1", "玉小刚")
+    archive_extraction.apply_unified_output(db, "w1", 20, {
+        "scenes": [{"name": "拜师", "who": ["唐三", "玉小刚"], "cause": "c",
+                    "proc": "p", "out": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [{"ns": "rel", "sub": "唐三", "key": "玉小刚", "op": "set",
+                    "val": "surface:师徒;attitude:敬重信赖;since:第20章收徒"}],
+    }, text="唐三拜玉小刚为师。")
+    items = archive.list_relation_records(db, "w1")
+    assert any(
+        item["from"] == "唐三" and item["to"] == "玉小刚" and item["relation"] == "师徒"
+        for item in items
+    ), items
+    db.close()
+
+
+def test_member_split_keeps_parenthetical_groups() -> None:
+    assert archive._split_members("七舍舍长（自任、兼老大）、一年级工读生") == [
+        "七舍舍长（自任、兼老大）", "一年级工读生",
+    ]
+    assert archive._split_members("唐门外门弟子,唐昊之子") == ["唐门外门弟子", "唐昊之子"]

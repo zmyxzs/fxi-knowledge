@@ -1515,7 +1515,13 @@ def apply_unified_output(
             alias_map=alias_map,
         )
         if merged:
-            merged_keys.append(f"{row['ns']}:{row['key']} -> {resolved}")
+            score = archive._dice_similarity(
+                archive._clean_for_match(row["key"]),
+                archive._clean_for_match(resolved),
+            )
+            merged_keys.append(
+                f"{row['ns']}:{row['key']} -> {resolved} (score={score:.2f})"
+            )
             row = {**row, "key": resolved, "merged": True}
             # A thread that already exists can only progress, never "open".
             if row["ns"] == "thread" and row["op"] in {"open", "new"}:
@@ -1524,6 +1530,9 @@ def apply_unified_output(
             existing_keys[row["ns"]].append(resolved)
         aligned_rows.append(row)
     rows = aligned_rows
+
+    if merged_keys:
+        warnings.extend(f"词表归一：{item}" for item in merged_keys)
 
     memory_content = {
         "chapter_index": chapter_index,
@@ -1569,49 +1578,6 @@ def apply_unified_output(
     }
     if not scenes:
         warnings.append("scenes 为空，章节记忆标记为 draft")
-
-    # Deterministic thread revival: an open thread whose participants appear in
-    # this chapter is *touched* by definition, even when the model stays silent.
-    # The row is marked derived so a human can tell it apart from a model claim.
-    emitted_threads = {row["key"] for row in rows if row["ns"] == "thread"}
-    chapter_people = {
-        str(name).strip()
-        for scene in scenes
-        for name in (scene.get("who") or [])
-        if str(name).strip()
-    }
-    derived_threads: list[str] = []
-    if chapter_people:
-        for record in archive.list_story_records(
-            db, work_id, layer="canonical", status="active",
-        ):
-            parts = str(record["entry_key"] or "").split(":", 2)
-            if len(parts) != 3 or parts[0] != "thread":
-                continue
-            name = parts[2]
-            payload = record.get("payload") or {}
-            status = str(payload.get("status") or "").lower()
-            if name in emitted_threads or status in {"resolved", "closed"}:
-                continue
-            who = str(payload.get("who") or "")
-            participants = {
-                part.strip() for part in who.replace("，", ",").split(",") if part.strip()
-            }
-            if not participants or not (participants & chapter_people):
-                continue
-            derived_threads.append(name)
-            memory_content["unresolved"].append({
-                "thread": name,
-                "transition": "advanced",
-                "next_condition": str(payload.get("summary") or ""),
-                "evidence": "",
-                "derived": True,
-            })
-        if derived_threads:
-            warnings.append(
-                "以下线程按参与人共现判定为推进（代码派生）："
-                + "、".join(derived_threads[:5])
-            )
 
     document = archive.save_document(
         db, work_id, "chapter_memory", f"chapter:{chapter_index}", memory_content,
