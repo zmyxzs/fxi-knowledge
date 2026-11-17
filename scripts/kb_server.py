@@ -255,6 +255,7 @@ CONTEXT_RECENT_WINDOW = 12
 CONTEXT_RESOLVED_GRACE = 3
 CONTEXT_HOT_COG_LIMIT = 6
 CONTEXT_RULE_LIMIT = 25
+CONTEXT_PANEL_VERBOSE_LIMIT = 12
 CONTEXT_WARM_CHAR_BUDGET = 1_500
 
 
@@ -488,10 +489,7 @@ class ContextFunnel:
         self.chapter_index = chapter_index
         self.protagonist = protagonist
         self.max_chars = max_chars
-        rows = archive.list_story_records(
-            db, work_id, layer="canonical",
-            at_chapter=chapter_index, status="active",
-        )
+        rows = archive.overlay_canonical_rows(db, work_id, chapter_index)
         self.by_ns: dict[str, list[dict]] = {}
         for record in rows:
             payload = record.get("payload") or {}
@@ -618,6 +616,35 @@ class ContextFunnel:
             },
         }
 
+    def _fold_panel(
+        self, rows: list[dict], label: str,
+    ) -> str:
+        """Sort a growing panel by recency and keep long tails name-only.
+
+        A late-book protagonist carries 25+ skills; showing every description
+        would blow up the Hot layer, so only the twelve most recent stay verbose.
+        """
+        ordered = sorted(
+            rows,
+            key=lambda record: (
+                int(record.get("chapter_index") or 0),
+                str((record.get("payload") or {}).get("predicate") or ""),
+            ),
+            reverse=True,
+        )
+        parts: list[str] = []
+        for index, record in enumerate(ordered):
+            payload = record.get("payload") or {}
+            name = str(payload.get("predicate") or "")
+            value = str(payload.get("value") or "")
+            if index < CONTEXT_PANEL_VERBOSE_LIMIT:
+                parts.append(f"{name}={value}")
+            else:
+                parts.append(name)
+        if len(ordered) > CONTEXT_PANEL_VERBOSE_LIMIT:
+            parts.append(f"（其余 {len(ordered) - CONTEXT_PANEL_VERBOSE_LIMIT} 项仅列名）")
+        return f"- {label}：" + "；".join(parts)
+
     def _character_block(
         self, name: str, char_rows: list[dict], ability_rows: list[dict],
         asset_rows: list[dict], rels: list[dict], cogs: list[dict],
@@ -630,21 +657,9 @@ class ContextFunnel:
             if value:
                 lines.append(f"- {slot}：{value}")
         if ability_rows:
-            lines.append(
-                "- 能力：" + "；".join(
-                    f"{str((record.get('payload') or {}).get('predicate') or '')}"
-                    f"={str((record.get('payload') or {}).get('value') or '')}"
-                    for record in ability_rows
-                )
-            )
+            lines.append(self._fold_panel(ability_rows, "能力"))
         if asset_rows:
-            lines.append(
-                "- 资产：" + "；".join(
-                    f"{str((record.get('payload') or {}).get('predicate') or '')}"
-                    f"={str((record.get('payload') or {}).get('value') or '')}"
-                    for record in asset_rows
-                )
-            )
+            lines.append(self._fold_panel(asset_rows, "资产"))
         for record in rels:
             payload = record.get("payload") or {}
             if str(payload.get("subject") or "") != name:
@@ -1836,6 +1851,311 @@ class KnowledgeServer:
                 for name in scene.get("participants") or []
             ],
         }
+
+    def timeline_map(
+        self, work: str | None, *, from_chapter: int | None = None,
+        to_chapter: int | None = None, q: str | None = None,
+    ) -> dict:
+        """Chapter-by-chapter spine so a writer can pick a divergence point."""
+        row = self.resolve_work(work)
+        work_id = row["id"]
+        rows = archive.overlay_canonical_rows(self.db, work_id)
+        chapters: dict[int, dict] = {}
+
+        def entry(index: int) -> dict:
+            return chapters.setdefault(index, {
+                "chapter_index": index, "title": None, "events": [],
+                "new_characters": [], "new_abilities": [], "new_assets": [],
+                "threads": [],
+            })
+
+        with self.db.connection() as connection:
+            sources = connection.execute(
+                """
+                SELECT m.chapter_index AS chapter_index, s.title AS title
+                FROM kb_source_meta AS m
+                JOIN source AS s ON s.id = m.source_id
+                WHERE m.work_id=? AND m.chapter_index IS NOT NULL
+                ORDER BY m.chapter_index
+                """,
+                (work_id,),
+            ).fetchall()
+        for source in sources:
+            index = int(source["chapter_index"] or 0)
+            if index:
+                entry(index)["title"] = str(source["title"] or "")
+        for record in rows:
+            payload = record.get("payload") or {}
+            ns = str(payload.get("ns") or "")
+            chapter = int(record.get("chapter_index") or 0)
+            if not chapter:
+                continue
+            item = entry(chapter)
+            subject = str(payload.get("subject") or "")
+            name = str(payload.get("predicate") or "")
+            if ns == "char":
+                if subject and subject not in item["new_characters"]:
+                    item["new_characters"].append(subject)
+            elif ns == "ability" and name:
+                item["new_abilities"].append(name)
+            elif ns == "asset" and name:
+                item["new_assets"].append(name)
+            elif ns == "thread":
+                item["threads"].append({
+                    "thread": name, "status": payload.get("status"),
+                })
+        for scene in archive.list_scene_records(self.db, work_id, limit=100000):
+            chapter = int(scene.get("chapter") or 0)
+            if not chapter:
+                continue
+            item = entry(chapter)
+            if scene.get("name"):
+                item["events"].append(scene["name"])
+            for person in scene.get("participants") or []:
+                if person not in item["new_characters"]:
+                    item["new_characters"].append(person)
+        ordered = [chapters[key] for key in sorted(chapters)]
+        if from_chapter is not None:
+            ordered = [item for item in ordered if item["chapter_index"] >= from_chapter]
+        if to_chapter is not None:
+            ordered = [item for item in ordered if item["chapter_index"] <= to_chapter]
+        report = {
+            "work": row["title"],
+            "from_chapter": from_chapter,
+            "to_chapter": to_chapter,
+            "chapters": ordered,
+            "chapter_count": len(ordered),
+        }
+        if q:
+            needle = str(q).strip()
+            hits = [
+                item["chapter_index"] for item in ordered
+                if needle and needle in json.dumps(item, ensure_ascii=False)
+            ]
+            report["query"] = needle
+            report["matches"] = hits
+            report["match_chapters"] = hits
+        return report
+
+    def fanfic_pack(
+        self, work: str | None, *, chapter: int, window: int = 10,
+        focus_entities: list[str] | None = None,
+    ) -> dict:
+        """One JSON the writing assistant can drop straight into its prompt."""
+        row = self.resolve_work(work)
+        work_id = row["id"]
+        focus = [name.strip() for name in (focus_entities or []) if name.strip()]
+        context = self.context(row["title"], chapter, 8_000, funnel=True)
+        pack = {
+            "work": row["title"],
+            "chapter": chapter,
+            "context_funnel": {
+                "total_chars": context["total_chars"],
+                "sections": context["sections"],
+                "markdown": context["markdown"],
+                "hot_people": (context.get("funnel") or {}).get("hot_people") or [],
+            },
+            "focus_dossiers": [
+                self._focus_dossier(work_id, name, chapter) for name in focus
+            ],
+            "butterfly_effects": self._butterfly_effects(work_id),
+            "canon_horizon": archive.canon_horizon(self.db, work_id, window=window),
+        }
+        pack["markdown_prompt"] = self._fanfic_markdown(pack)
+        return pack
+
+    def _focus_dossier(self, work_id: str, name: str, chapter: int) -> dict:
+        dossier = {
+            "name": name, "voiceprint": None, "char": {}, "abilities": [],
+            "assets": [], "relations": [], "cognition": [],
+        }
+        for record in archive.canonical_entries_for_entity(
+            self.db, work_id, name, at_chapter=chapter,
+        ):
+            payload = record.get("payload") or {}
+            ns = str(payload.get("ns") or "")
+            key = str(payload.get("predicate") or "")
+            value = payload.get("value")
+            if ns == "char":
+                dossier["char"][key] = value
+                if key == "voiceprint":
+                    dossier["voiceprint"] = value
+            elif ns == "ability":
+                dossier["abilities"].append({"name": key, "value": value})
+            elif ns == "asset":
+                dossier["assets"].append({"name": key, "value": value})
+            elif ns == "cog":
+                dossier["cognition"].append({"topic": key, "content": value})
+        dossier["relations"] = archive.list_relation_records(
+            self.db, work_id, from_name=name, limit=100,
+        )
+        return dossier
+
+    def _butterfly_effects(self, work_id: str) -> dict:
+        """Everything this fanon changed: the writer must not fall back to canon."""
+        overridden, abilities, assets = [], [], []
+        relations, threads = [], []
+        for record in archive.overlay_canonical_rows(self.db, work_id):
+            payload = record.get("payload") or {}
+            if record.get("overlay_source") != "fanon":
+                continue
+            ns = str(payload.get("ns") or "")
+            entry = {
+                "entry_key": record.get("entry_key"),
+                "subject": payload.get("subject"),
+                "key": payload.get("predicate"),
+                "value": payload.get("value"),
+                "chapter": record.get("chapter_index"),
+                "base": record.get("overlay"),
+            }
+            if ns == "rel":
+                relations.append(entry)
+            elif ns == "thread":
+                threads.append({**entry, "status": payload.get("status")})
+            elif ns == "ability":
+                abilities.append(entry)
+            elif ns == "asset":
+                assets.append(entry)
+            else:
+                overridden.append(entry)
+        return {
+            "overridden_state": overridden,
+            "added_abilities": abilities,
+            "added_assets": assets,
+            "changed_relations": relations,
+            "new_threads": threads,
+            "summary": (
+                f"覆盖状态 {len(overridden)} 条、新增能力 {len(abilities)} 项、"
+                f"新增资产 {len(assets)} 项、改变关系 {len(relations)} 条、"
+                f"新开线程 {len(threads)} 条"
+            ),
+        }
+
+    def _fanfic_markdown(self, pack: dict) -> str:
+        lines = [
+            f"# 同人写作上下文：{pack['work']} 第 {pack['chapter']} 章",
+            "",
+            pack["context_funnel"]["markdown"],
+            "",
+            "## 本章重点人物档案",
+        ]
+        for dossier in pack["focus_dossiers"]:
+            lines.append(f"### {dossier['name']}")
+            if dossier["voiceprint"]:
+                lines.append(f"- 外貌口癖：{dossier['voiceprint']}")
+            for slot, value in dossier["char"].items():
+                if slot != "voiceprint" and value:
+                    lines.append(f"- {slot}：{value}")
+            if dossier["abilities"]:
+                lines.append("- 能力：" + "；".join(
+                    f"{item['name']}={item['value']}" for item in dossier["abilities"]
+                ))
+            if dossier["assets"]:
+                lines.append("- 资产：" + "；".join(
+                    f"{item['name']}={item['value']}" for item in dossier["assets"]
+                ))
+            for relation in dossier["relations"]:
+                lines.append(
+                    f"- 关系→{relation['to']}：{relation['relation']}"
+                    f"｜{relation['value']}"
+                )
+            for cognition in dossier["cognition"]:
+                lines.append(f"- 认知·{cognition['topic']}：{cognition['content']}")
+        effects = pack["butterfly_effects"]
+        lines.extend([
+            "", "## 蝴蝶效应账本（已偏离原著，禁止写回老路）",
+            f"- {effects['summary']}",
+        ])
+        for item in effects["overridden_state"]:
+            lines.append(f"- 状态覆盖：{item['subject']}·{item['key']}={item['value']}")
+        for item in effects["added_abilities"]:
+            lines.append(f"- 新增能力：{item['subject']}·{item['key']}={item['value']}")
+        for item in effects["changed_relations"]:
+            lines.append(f"- 关系改变：{item['subject']}→{item['key']}｜{item['value']}")
+        for item in effects["new_threads"]:
+            lines.append(f"- 新线程：{item['key']}（{item['status']}）")
+        horizon = pack["canon_horizon"]
+        window = horizon.get("window")
+        if window:
+            lines.extend([
+                "", f"## 原著先知窗口（第 {window['from']}–{window['to']} 章）",
+            ])
+            for event in horizon.get("events") or []:
+                lines.append(
+                    f"- ch{event['chapter']} {event['name']}：{event.get('outcome') or ''}"
+                )
+            for item in horizon.get("opportunities") or []:
+                lines.append(
+                    f"- 可截胡机缘 ch{item['chapter']} {item['owner']}·{item['name']}："
+                    f"{item['value']}"
+                )
+        return "\n".join(lines)
+
+    def fanfic_commit(
+        self, work: str | None, *, chapter_index: int, title: str, content: str,
+    ) -> dict:
+        """Upload a fanon chapter, parse it, overlay it and audit the result."""
+        row = self.resolve_work(work)
+        work_id = row["id"]
+        source = self.add_source(
+            row["title"], title or f"第{chapter_index}章", content,
+            chapter_index=chapter_index,
+        )
+        result = asyncio.run(self._run_chapter_memory(
+            self.knowledge, row, [source["id"]],
+        ))
+        chapters = result.get("chapters") or []
+        first = chapters[0] if chapters else {}
+        return {
+            "status": "completed" if result.get("status") == "completed"
+            else (result.get("status") or "failed"),
+            "work": row["title"],
+            "chapter_index": chapter_index,
+            "source_id": source["id"],
+            "applied_deltas": first.get("applied") or {},
+            "deltas": first.get("deltas"),
+            "scenes": first.get("scenes"),
+            "failed_chapters": result.get("failed_chapters") or [],
+            "audit_warnings": self._fanfic_audit(work_id, chapter_index, content),
+        }
+
+    def _fanfic_audit(
+        self, work_id: str, chapter_index: int, content: str,
+    ) -> list[str]:
+        """Cheap continuity check: dead cast back on stage, skills not yet owned."""
+        warnings: list[str] = []
+        overlay = archive.work_overlay(self.db, work_id)
+        source_work = overlay["parent_id"] if overlay else work_id
+        for entity in archive.list_entities(
+            self.db, source_work, include_inactive=True,
+        ):
+            name = str(entity.get("canonical_name") or "")
+            if not name or name not in content:
+                continue
+            if str(entity.get("lifecycle_status") or "").lower() in {
+                "dead", "deceased", "destroyed",
+            }:
+                warnings.append(f"吃书风险：{name} 已死亡，本章却再次出场")
+        available = {
+            str((record.get("payload") or {}).get("predicate") or "")
+            for record in archive.overlay_canonical_rows(
+                self.db, work_id, chapter_index,
+            )
+            if str((record.get("payload") or {}).get("ns") or "") == "ability"
+        }
+        # The whole canon skill list is needed: the point is to catch a skill the
+        # protagonist only learns later in the parent book.
+        every_ability = {
+            str((record.get("payload") or {}).get("predicate") or "")
+            for record in archive.list_story_records(
+                self.db, source_work, layer="canonical", status="active",
+            )
+            if str((record.get("payload") or {}).get("ns") or "") == "ability"
+        }
+        for name in sorted(every_ability - available):
+            if name and name in content:
+                warnings.append(f"吃书风险：本章动用了尚未获得的技能「{name}」")
+        return warnings
 
     def audit(self, work: str | None, *, llm: bool = False) -> dict:
         row = self.resolve_work(work)
@@ -3033,6 +3353,29 @@ def handler_for(server: KnowledgeServer):
                         params.get("work"), query, params.get("kind"), limit,
                     ))
                     return
+                if parsed.path == "/api/timeline_map":
+                    start = params.get("from_chapter")
+                    end = params.get("to_chapter")
+                    self._json(server.timeline_map(
+                        params.get("work"),
+                        from_chapter=int(start) if start else None,
+                        to_chapter=int(end) if end else None,
+                        q=params.get("q"),
+                    ))
+                    return
+                if parsed.path == "/api/fanfic_pack":
+                    chapter = params.get("chapter")
+                    window = params.get("window")
+                    focus = params.get("focus_entities") or ""
+                    self._json(server.fanfic_pack(
+                        params.get("work"),
+                        chapter=int(chapter) if chapter else 1,
+                        window=int(window) if window else 10,
+                        focus_entities=[
+                            name for name in focus.split(",") if name.strip()
+                        ],
+                    ))
+                    return
                 if parsed.path == "/api/canon_horizon":
                     window = params.get("window")
                     self._json(server.canon_horizon(
@@ -3117,6 +3460,15 @@ def handler_for(server: KnowledgeServer):
             parts = [part for part in parsed.path.split("/") if part]
             try:
                 body = self._body() if method in {"POST", "PUT"} else {}
+                if method == "POST" and parts == ["api", "fanfic_commit"]:
+                    chapter = body.get("chapter_index")
+                    self._json(server.fanfic_commit(
+                        body.get("work"),
+                        chapter_index=int(chapter) if chapter is not None else 1,
+                        title=str(body.get("title") or ""),
+                        content=str(body.get("content") or ""),
+                    ))
+                    return
                 if method == "POST" and parts == ["api", "works"]:
                     self._json(server.create_work(
                         str(body.get("title") or ""),
@@ -3282,6 +3634,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
 
 
 

@@ -562,8 +562,10 @@ def overlay_canonical_rows(
             at_chapter=overlay["divergence_chapter"], status=status,
         )
     merged: dict[str, dict] = {row["entry_key"]: dict(row) for row in base_rows}
+    fanon_keys: set[str] = set()
     for row in fanon_rows:
         entry_key = row["entry_key"]
+        fanon_keys.add(entry_key)
         base = merged.get(entry_key)
         if base is None:
             merged[entry_key] = dict(row)
@@ -580,7 +582,7 @@ def overlay_canonical_rows(
         }
     for entry_key, row in merged.items():
         row.setdefault("overlay", None)
-        row["overlay_source"] = "canon" if row.get("overlay") is None else "fanon"
+        row["overlay_source"] = "fanon" if entry_key in fanon_keys else "canon"
         merged[entry_key] = row
     return list(merged.values())
 
@@ -1544,12 +1546,23 @@ def entity_alias_map(db: Any, work_id: str) -> dict[str, str]:
     return mapping
 
 
-IDENTITY_MEMBER_CAP = 6
+IDENTITY_MEMBER_CAP = 8
+IDENTITY_ROOT_SLOTS = 2
 IDENTITY_CORE_NOUNS = (
     "唐门", "外门", "内门", "工读生", "舍长", "弟子", "村民", "魂师",
     "学生", "学徒", "学员", "传人", "少主", "长老", "铁匠", "村长",
 )
 TRANSIENT_MEMBER_HINTS = ("明日", "即将", "暂时", "当前", "自任", "兼", "临时")
+# Chores and wages are not identities; keeping them filled the slot with noise
+# such as "负责打扫操场南边花园" or "每天十个铜魂币".
+IDENTITY_NOISE_HINTS = (
+    "铜魂币", "金币", "银币", "工钱", "薪水", "月钱", "每日", "每天",
+    "打扫", "负责", "杂役", "打杂", "看门", "跑腿", "做饭", "洗衣",
+)
+
+
+def _is_noise_identity(value: str) -> bool:
+    return any(hint in value for hint in IDENTITY_NOISE_HINTS)
 
 
 def _strip_transient_member(value: str) -> str:
@@ -1588,12 +1601,20 @@ def _same_identity_member(left: str, right: str) -> bool:
 def merge_identity_members(
     members: list[str], incoming: list[str], *, op: str = "add",
 ) -> tuple[list[str], list[str]]:
-    """Union identity members without duplicating the same standing."""
+    """Union identity members with root protection and LRU eviction.
+
+    The first two members are the character's roots (唐门弟子转世, 唐昊之子) and
+    are never dropped; later stage identities rotate out oldest-first so a
+    five-hundred-chapter protagonist does not keep "诺丁学院工读生" forever.
+    """
     current = list(members)
     changes: list[str] = []
     for raw in incoming:
         candidate = str(raw or "").strip()
         if not candidate:
+            continue
+        if _is_noise_identity(candidate):
+            changes.append(f"!{candidate}(杂活/薪资不入身份)")
             continue
         match_index = next(
             (index for index, existing in enumerate(current)
@@ -1601,9 +1622,11 @@ def merge_identity_members(
             None,
         )
         if op == "remove":
-            if match_index is not None:
+            if match_index is not None and match_index >= IDENTITY_ROOT_SLOTS:
                 current.pop(match_index)
                 changes.append(f"-{candidate}")
+            elif match_index is not None:
+                changes.append(f"={candidate}(根骨身份不可移除)")
             continue
         if match_index is None:
             current.append(candidate)
@@ -1613,10 +1636,14 @@ def merge_identity_members(
             if len(candidate) > len(existing):
                 current[match_index] = candidate
                 changes.append(f"~{existing}->{candidate}")
-    if len(current) > IDENTITY_MEMBER_CAP:
-        dropped = current[: len(current) - IDENTITY_MEMBER_CAP]
-        current = current[len(current) - IDENTITY_MEMBER_CAP:]
-        changes.extend(f"-{item}(超上限淘汰)" for item in dropped)
+    dropped_count = len(current) - IDENTITY_MEMBER_CAP
+    if dropped_count > 0:
+        # Keep the pinned roots, evict the oldest stage identities after them.
+        roots = current[:IDENTITY_ROOT_SLOTS]
+        stages = current[IDENTITY_ROOT_SLOTS:]
+        dropped = stages[:dropped_count]
+        current = roots + stages[dropped_count:]
+        changes.extend(f"-{item}(LRU 淘汰)" for item in dropped)
     return current, changes
 
 

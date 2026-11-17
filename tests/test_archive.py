@@ -2105,7 +2105,10 @@ def test_unified_apply_scalar_and_collection_slots(tmp_path) -> None:
         for record in archive.list_story_records(db, "w1", layer="canonical")
     }
     identity = records["char:唐三:identity"]["payload"]
-    assert identity["members"] == ["玉小刚亲传弟子", "诺丁学院工读生"]
+    # The pinned root survives a remove request; the stage identity joins it.
+    assert identity["members"] == [
+        "唐门外门弟子", "玉小刚亲传弟子", "诺丁学院工读生",
+    ]
     assert records["char:唐三:location"]["payload"]["value"] == "史莱克学院"
     db.close()
 
@@ -2498,3 +2501,132 @@ def test_masker_covers_places_and_factions_from_text(tmp_path) -> None:
     assert any(code.startswith("[地点") for code in masker.mapping.values())
     assert any(code.startswith("[势力") for code in masker.mapping.values())
     db.close()
+
+
+def _kb_server_module():
+    import importlib.util
+    import pathlib
+
+    server_path = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "kb_server.py"
+    spec = importlib.util.spec_from_file_location("kb_server_writer", server_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_timeline_map_lists_chapters_and_matches_query(tmp_path) -> None:
+    kb_server = _kb_server_module()
+    server = kb_server.KnowledgeServer(tmp_path / "kb.sqlite3")
+    server.create_work("原著")
+    work = server.resolve_work("原著")
+    for chapter in (1, 2):
+        archive_extraction.apply_unified_output(server.db, work["id"], chapter, {
+            "scenes": [{"name": f"事件{chapter}", "who": ["唐三"], "cause": "c",
+                        "narrative": "n", "outcome": "o", "tag": "reveal", "ev": "e"}],
+            "new_aliases": [],
+            "deltas": [{"ns": "asset", "sub": "唐三", "key": f"机遇{chapter}",
+                        "op": "set", "val": "v", "ev": "e"}],
+        }, text="t")
+    timeline = server.timeline_map("原著")
+    assert timeline["chapter_count"] == 2
+    assert timeline["chapters"][0]["events"] == ["事件1"]
+    assert timeline["chapters"][1]["new_assets"] == ["机遇2"]
+    hit = server.timeline_map("原著", q="机遇2")
+    assert hit["matches"] == [2]
+    miss = server.timeline_map("原著", q="不存在的东西")
+    assert miss["matches"] == []
+    server.db.close()
+
+
+def test_fanfic_pack_returns_four_blocks(tmp_path) -> None:
+    kb_server = _kb_server_module()
+    server = kb_server.KnowledgeServer(tmp_path / "kb.sqlite3")
+    server.create_work("原著")
+    canon = server.resolve_work("原著")
+    archive.set_work_profile(server.db, canon["id"], protagonist_name="唐三")
+    archive_extraction.apply_unified_output(server.db, canon["id"], 3, {
+        "scenes": [{"name": "s", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [
+            {"ns": "char", "sub": "唐三", "key": "voiceprint", "op": "set",
+             "val": "瘦小沉稳", "ev": "e"},
+            {"ns": "ability", "sub": "唐三", "key": "玄天功", "op": "set",
+             "val": "第一重", "ev": "e"},
+        ],
+    }, text="t")
+    server.create_work("同人")
+    fanon = server.resolve_work("同人")
+    archive.set_work_profile(
+        server.db, fanon["id"], protagonist_name="唐三",
+        parent_work_id=canon["id"], divergence_chapter=4,
+    )
+    archive_extraction.apply_unified_output(server.db, fanon["id"], 1, {
+        "scenes": [{"name": "s2", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [{"ns": "ability", "sub": "唐三", "key": "外附魂骨",
+                    "op": "set", "val": "祭坛所得", "ev": "e"}],
+    }, text="t")
+    pack = server.fanfic_pack("同人", chapter=2, window=5, focus_entities=["唐三"])
+    assert set(pack) >= {
+        "context_funnel", "focus_dossiers", "butterfly_effects",
+        "canon_horizon", "markdown_prompt",
+    }
+    dossier = pack["focus_dossiers"][0]
+    assert dossier["voiceprint"] == "瘦小沉稳"
+    assert any(item["name"] == "外附魂骨" for item in dossier["abilities"])
+    effects = pack["butterfly_effects"]
+    assert [item["key"] for item in effects["added_abilities"]] == ["外附魂骨"]
+    assert "外附魂骨" in pack["markdown_prompt"]
+    server.db.close()
+
+
+def test_fanfic_audit_flags_dead_cast_and_future_skills(tmp_path) -> None:
+    kb_server = _kb_server_module()
+    server = kb_server.KnowledgeServer(tmp_path / "kb.sqlite3")
+    server.create_work("原著")
+    canon = server.resolve_work("原著")
+    archive.upsert_entity(server.db, canon["id"], "素云涛")
+    with server.db.transaction() as connection:
+        connection.execute(
+            "INSERT INTO kb_entity_snapshot(work_id, canonical_name, chapter_index, "
+            "lifecycle_status, created_at) VALUES (?, ?, ?, ?, ?)",
+            (canon["id"], "素云涛", 3, "dead", "2026-01-01T00:00:00"),
+        )
+    archive_extraction.apply_unified_output(server.db, canon["id"], 5, {
+        "scenes": [{"name": "s", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [{"ns": "ability", "sub": "唐三", "key": "后期神技",
+                    "op": "set", "val": "v", "ev": "e"}],
+    }, text="t")
+    server.create_work("同人")
+    fanon = server.resolve_work("同人")
+    archive.set_work_profile(
+        server.db, fanon["id"], parent_work_id=canon["id"], divergence_chapter=1,
+    )
+    warnings = server._fanfic_audit(
+        fanon["id"], 1, "素云涛出现在村口，唐三顺手使出后期神技。",
+    )
+    assert any("已死亡" in item for item in warnings), warnings
+    assert any("尚未获得" in item for item in warnings), warnings
+    server.db.close()
+
+
+def test_identity_lru_keeps_roots_and_caps_stage_identities() -> None:
+    members = ["唐门弟子转世", "唐昊之子"]
+    stages = ["圣魂村村民", "诺丁学院工读生", "七舍舍长", "史莱克七怪",
+              "天斗皇家学院客卿", "海神九考传承者", "武魂殿通缉犯", "封号斗罗"]
+    for stage in stages:
+        members, _ = archive.merge_identity_members(members, [stage])
+    assert len(members) == archive.IDENTITY_MEMBER_CAP
+    assert members[:2] == ["唐门弟子转世", "唐昊之子"]
+    assert "海神九考传承者" in members
+    members, changes = archive.merge_identity_members(
+        members, ["每天十个铜魂币"],
+    )
+    assert all("铜魂币" not in item for item in members)
+    assert any("杂活" in item for item in changes)
+
+
