@@ -2283,3 +2283,132 @@ def test_status_slot_is_scalar_and_identity_is_capped() -> None:
     assert "诺丁初级魂师学院工读生" in members
     assert len(members) <= archive.IDENTITY_MEMBER_CAP
     assert changes
+
+
+def test_overlay_truncates_canon_at_divergence(tmp_path) -> None:
+    db = _db(tmp_path)
+    with db.transaction() as connection:
+        connection.execute(
+            "INSERT INTO knowledge_project(id, title, space, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("canon", "原著", "writing", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+        )
+    archive.upsert_entity(db, "canon", "唐三")
+    archive_extraction.apply_unified_output(db, "canon", 10, {
+        "scenes": [{"name": "s", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [
+            {"ns": "char", "sub": "唐三", "key": "status", "op": "set",
+             "val": "十级", "ev": "e"},
+            {"ns": "ability", "sub": "唐三", "key": "玄天功", "op": "set",
+             "val": "第一重", "ev": "e"},
+        ],
+    }, text="t")
+    archive_extraction.apply_unified_output(db, "canon", 40, {
+        "scenes": [{"name": "s2", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [
+            {"ns": "char", "sub": "唐三", "key": "status", "op": "set",
+             "val": "四十级", "ev": "e"},
+            {"ns": "ability", "sub": "唐三", "key": "魂骨", "op": "set",
+             "val": "外附魂骨", "ev": "e"},
+        ],
+    }, text="t")
+    with db.transaction() as connection:
+        connection.execute(
+            "INSERT INTO knowledge_project(id, title, space, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            ("fanon", "同人", "writing", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+        )
+    archive.set_work_profile(db, "fanon", parent_work_id="canon",
+                             divergence_chapter=20)
+    archive_extraction.apply_unified_output(db, "fanon", 1, {
+        "scenes": [{"name": "s3", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [{"ns": "char", "sub": "唐三", "key": "status", "op": "set",
+                    "val": "同人状态", "ev": "e"}],
+    }, text="t")
+    rows = archive.overlay_canonical_rows(db, "fanon")
+    by_key = {row["entry_key"]: row["payload"] for row in rows}
+    assert by_key["char:唐三:status"]["value"] == "同人状态"
+    assert by_key["ability:唐三:玄天功"]["value"] == "第一重"
+    # A canon fact that only appears after the divergence chapter stays hidden.
+    assert "ability:唐三:魂骨" not in by_key
+    db.close()
+
+
+def test_canon_horizon_reports_next_chapters(tmp_path) -> None:
+    db = _db(tmp_path)
+    with db.transaction() as connection:
+        connection.execute(
+            "INSERT INTO knowledge_project(id, title, space, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("canon", "原著", "writing", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+        )
+    archive.upsert_entity(db, "canon", "唐三")
+    for chapter in (10, 30):
+        archive_extraction.apply_unified_output(db, "canon", chapter, {
+            "scenes": [{"name": f"事件{chapter}", "who": ["唐三"], "cause": "c",
+                        "narrative": "n", "outcome": "o", "ev": "e"}],
+            "new_aliases": [],
+            "deltas": [{"ns": "asset", "sub": "唐三", "key": f"宝{chapter}",
+                        "op": "set", "val": "v", "ev": "e"}],
+        }, text="t")
+    with db.transaction() as connection:
+        connection.execute(
+            "INSERT INTO knowledge_project(id, title, space, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            ("fanon2", "同人二", "writing", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+        )
+    archive.set_work_profile(db, "fanon2", parent_work_id="canon",
+                             divergence_chapter=20)
+    horizon = archive.canon_horizon(db, "fanon2", window=15)
+    assert horizon["window"] == {"from": 21, "to": 35}
+    assert any(item["name"] == "事件30" for item in horizon["events"])
+    assert any(item["name"] == "宝30" for item in horizon["opportunities"])
+    db.close()
+
+
+def test_entity_masker_replaces_people_and_skills(tmp_path) -> None:
+    import importlib.util
+    import pathlib
+
+    server_path = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "kb_server.py"
+    spec = importlib.util.spec_from_file_location("kb_server_module", server_path)
+    kb_server = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(kb_server)
+
+    db = _db(tmp_path)
+    with db.transaction() as connection:
+        connection.execute(
+            "INSERT INTO knowledge_project(id, title, space, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("canon", "原著", "writing", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+        )
+    archive.upsert_entity(db, "canon", "唐三")
+    archive_extraction.apply_unified_output(db, "canon", 1, {
+        "scenes": [{"name": "s", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [
+            {"ns": "char", "sub": "唐三", "key": "status", "op": "set",
+             "val": "安稳", "ev": "e"},
+            {"ns": "ability", "sub": "唐三", "key": "玄天功", "op": "set",
+             "val": "第一重", "ev": "e"},
+        ],
+    }, text="t")
+    archive.set_work_profile(db, "canon", protagonist_name="唐三")
+    masker = kb_server.EntityMasker(db, "canon")
+    text = masker.mask("唐三运转玄天功，状态是安稳")
+    assert "[主角]" in text and "玄天功" not in text
+    assert text.startswith("[主角]运转[能力1]")
+    # Slot names must never be treated as cast members.
+    assert "status" not in masker.mapping
+    db.close()
+
+
+
+
+
+

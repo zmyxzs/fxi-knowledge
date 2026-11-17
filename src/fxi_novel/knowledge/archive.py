@@ -193,6 +193,15 @@ def ensure_schema(db: Any) -> None:
             connection.execute(
                 "ALTER TABLE kb_work_profile ADD COLUMN read_layer TEXT NOT NULL DEFAULT 'evidence'"
             )
+        if "parent_work_id" not in columns:
+            # Fan-fiction overlay: canon facts are inherited, not copied.
+            connection.execute(
+                "ALTER TABLE kb_work_profile ADD COLUMN parent_work_id TEXT"
+            )
+        if "divergence_chapter" not in columns:
+            connection.execute(
+                "ALTER TABLE kb_work_profile ADD COLUMN divergence_chapter INTEGER"
+            )
         story_columns = {
             str(row[1]) for row in connection.execute("PRAGMA table_info(kb_story_record)")
         }
@@ -341,6 +350,8 @@ def set_work_profile(
     glossary: list[dict] | None = None,
     allow_debt: bool | None = None,
     read_layer: str | None = None,
+    parent_work_id: str | None = None,
+    divergence_chapter: int | None = None,
 ) -> dict:
     existing = get_work_profile(db, work_id)
     if work_type is None:
@@ -373,6 +384,12 @@ def set_work_profile(
         read_layer = str(existing.get("read_layer") or "evidence")
     if read_layer not in {"evidence", "canonical"}:
         raise ValueError("read_layer must be evidence or canonical")
+    if parent_work_id is None:
+        parent_work_id = existing.get("parent_work_id")
+    if divergence_chapter is None:
+        divergence_chapter = existing.get("divergence_chapter")
+    if divergence_chapter is not None:
+        divergence_chapter = int(divergence_chapter)
 
     def clean(values: list[str]) -> list[str]:
         return list(dict.fromkeys(
@@ -385,9 +402,10 @@ def set_work_profile(
             INSERT INTO kb_work_profile(
                 work_id, work_type, genre, world_summary, protagonist_name,
                 resource_units_json, entity_types_json, story_categories_json,
-                archive_modules_json, glossary_json, allow_debt, read_layer
+                archive_modules_json, glossary_json, allow_debt, read_layer,
+                parent_work_id, divergence_chapter
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(work_id) DO UPDATE SET
                 work_type=excluded.work_type, genre=excluded.genre,
                 world_summary=excluded.world_summary,
@@ -398,7 +416,9 @@ def set_work_profile(
                 archive_modules_json=excluded.archive_modules_json,
                 glossary_json=excluded.glossary_json,
                 allow_debt=excluded.allow_debt,
-                read_layer=excluded.read_layer
+                read_layer=excluded.read_layer,
+                parent_work_id=excluded.parent_work_id,
+                divergence_chapter=excluded.divergence_chapter
             """,
             (
                 work_id, work_type, genre, world_summary, protagonist_name,
@@ -408,6 +428,7 @@ def set_work_profile(
                 json.dumps(_clean_modules(archive_modules), ensure_ascii=False),
                 json.dumps(_clean_glossary(glossary), ensure_ascii=False),
                 1 if allow_debt else 0, read_layer,
+                parent_work_id or None, divergence_chapter,
             ),
         )
     return get_work_profile(db, work_id)
@@ -477,6 +498,185 @@ def get_source_meta(db: Any, source_id: str) -> dict:
             "SELECT * FROM kb_source_meta WHERE source_id = ?", (source_id,),
         ).fetchone()
     return dict(row) if row is not None else {}
+
+
+def work_overlay(db: Any, work_id: str) -> dict | None:
+    """Return the canon base this work forks from, if any."""
+    profile = get_work_profile(db, work_id)
+    parent = str(profile.get("parent_work_id") or "").strip()
+    if not parent:
+        return None
+    divergence = int(profile.get("divergence_chapter") or 0)
+    with db.connection() as connection:
+        row = connection.execute(
+            "SELECT id, title FROM knowledge_project WHERE id=? OR title=?",
+            (parent, parent),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "parent_id": row["id"], "parent_title": row["title"],
+        "divergence_chapter": divergence,
+    }
+
+
+def _merge_collection_payload(base: dict, fanon: dict) -> dict:
+    """Fanon collection slots add on top of the canon base and may remove too."""
+    members = list(base.get("members") or [])
+    for member in fanon.get("members") or []:
+        if member not in members:
+            members.append(member)
+    removed = fanon.get("removed_members") or []
+    members = [member for member in members if member not in removed]
+    merged = {**base, **fanon}
+    merged["members"] = members
+    merged["value"] = "、".join(members) if members else fanon.get("value") or ""
+    return merged
+
+
+def overlay_canonical_rows(
+    db: Any, work_id: str, at_chapter: int | None = None,
+    *, status: str = "active",
+) -> list[dict]:
+    """Canon base cut at the divergence chapter, with the fanon rows on top.
+
+    The parent's later chapters must stay invisible: a transmigrator living in
+    chapter one of the derivative cannot know canon chapter 40. Rows are merged
+    by entry_key, so the fanon shadows a canon fact without copying the table.
+    """
+    fanon_rows = list_story_records(
+        db, work_id, layer="canonical", at_chapter=at_chapter, status=status,
+    )
+    overlay = work_overlay(db, work_id)
+    if overlay is None:
+        return fanon_rows
+    # Replay the canon change log to get the state *as of* the divergence
+    # chapter. Rows updated after it are excluded on purpose: a fanon native
+    # must not see canon facts from chapters that have not happened yet.
+    base_rows = _canonical_entries_from_changes(
+        db, overlay["parent_id"], overlay["divergence_chapter"],
+    )
+    if not base_rows:
+        base_rows = list_story_records(
+            db, overlay["parent_id"], layer="canonical",
+            at_chapter=overlay["divergence_chapter"], status=status,
+        )
+    merged: dict[str, dict] = {row["entry_key"]: dict(row) for row in base_rows}
+    for row in fanon_rows:
+        entry_key = row["entry_key"]
+        base = merged.get(entry_key)
+        if base is None:
+            merged[entry_key] = dict(row)
+            continue
+        payload = row.get("payload") or {}
+        if payload.get("members") is not None:
+            payload = _merge_collection_payload(base.get("payload") or {}, payload)
+        else:
+            payload = {**(base.get("payload") or {}), **payload}
+        merged[entry_key] = {
+            **row, "payload": payload,
+            "overlay": {"base_chapter": base.get("chapter_index"),
+                        "base_work": overlay["parent_title"]},
+        }
+    for entry_key, row in merged.items():
+        row.setdefault("overlay", None)
+        merged[entry_key] = row
+    return list(merged.values())
+
+
+def overlay_scene_records(
+    db: Any, work_id: str, *, max_chapter: int | None = None,
+    participant: str | None = None, limit: int = 20,
+) -> list[dict]:
+    """Parent scenes up to the divergence chapter, then the work's own scenes."""
+    items = _scene_rows(
+        db, work_id, max_chapter=max_chapter, participant=participant,
+        limit=10000,
+    )
+    overlay = work_overlay(db, work_id)
+    if overlay is None:
+        return items[:limit]
+    base = _scene_rows(
+        db, overlay["parent_id"], max_chapter=overlay["divergence_chapter"],
+        participant=participant, limit=10000,
+    )
+    seen = {(item.get("chapter"), item.get("name")) for item in base}
+    combined = base + [
+        item for item in items
+        if (item.get("chapter"), item.get("name")) not in seen
+    ]
+    if max_chapter is not None:
+        combined = [
+            item for item in combined
+            if int(item.get("chapter") or 0) <= max_chapter
+        ]
+    combined.sort(key=lambda item: int(item.get("chapter") or 0))
+    return combined[:limit]
+
+
+def canon_horizon(
+    db: Any, work_id: str, *, window: int = 15,
+) -> dict:
+    """What canon does next: spoilers a transmigrator could exploit."""
+    overlay = work_overlay(db, work_id)
+    if overlay is None:
+        return {"overlay": None, "window": None, "events": [], "threads": []}
+    start = overlay["divergence_chapter"] + 1
+    end = overlay["divergence_chapter"] + max(1, int(window))
+    parent_id = overlay["parent_id"]
+    events = list_scene_records(
+        db, parent_id, min_chapter=start, max_chapter=end, limit=1000,
+    )
+    base_rows = list_story_records(
+        db, parent_id, layer="canonical", status="active",
+    )
+    threads = []
+    for row in base_rows:
+        payload = row.get("payload") or {}
+        if str(payload.get("ns") or "") != "thread":
+            continue
+        chapter = int(row.get("chapter_index") or 0)
+        if start <= chapter <= end:
+            threads.append({
+                "thread": payload.get("predicate"),
+                "status": payload.get("status"),
+                "summary": payload.get("summary") or payload.get("value"),
+                "chapter": chapter,
+            })
+    debutants: dict[str, dict] = {}
+    opportunities: list[dict] = []
+    for row in base_rows:
+        payload = row.get("payload") or {}
+        ns = str(payload.get("ns") or "")
+        chapter = int(row.get("chapter_index") or 0)
+        if not (start <= chapter <= end):
+            continue
+        subject = str(payload.get("subject") or "")
+        if ns in {"ability", "asset"}:
+            opportunities.append({
+                "kind": ns, "owner": subject, "name": payload.get("predicate"),
+                "value": payload.get("value"), "chapter": chapter,
+            })
+        elif ns in {"char", "rel"}:
+            debutants.setdefault(subject, {
+                "name": subject, "chapter": chapter,
+                "detail": f"{payload.get('predicate')}：{payload.get('value')}",
+            })
+    fanon_known = {
+        str((row.get("payload") or {}).get("subject") or "")
+        for row in list_story_records(db, work_id, layer="canonical")
+    }
+    return {
+        "overlay": overlay,
+        "window": {"from": start, "to": end},
+        "events": events,
+        "threads": threads,
+        "new_characters": [
+            item for name, item in sorted(debutants.items())
+            if name not in fanon_known
+        ],
+        "opportunities": opportunities,
+    }
 
 
 def next_chapter_index(db: Any, work_id: str) -> int:
@@ -1493,6 +1693,14 @@ def apply_canonical_rows(
                 )
                 for change in member_changes:
                     payload.setdefault("member_log", []).append(change)
+                # Overlay books must know what the fanon deleted from canon.
+                removed = list((before or {}).get("removed_members") or [])
+                if op == "remove":
+                    removed = sorted(set(removed) | set(incoming))
+                elif op == "add":
+                    removed = [item for item in removed if item not in incoming]
+                if removed:
+                    payload["removed_members"] = removed
                 if not members:
                     if existing is not None:
                         connection.execute(
@@ -1635,6 +1843,34 @@ def canonical_entries_for_entity(
     if entity:
         names.add(str(entity.get("canonical_name") or name))
         names.update(str(alias) for alias in entity.get("aliases") or [])
+    if work_overlay(db, work_id) is not None:
+        # Fanon books read the inherited canon panel plus their own overlays.
+        merged = overlay_canonical_rows(db, work_id, at_chapter)
+        entries: list[dict] = []
+        for row in merged:
+            payload = row.get("payload") or {}
+            subject = str(payload.get("subject") or "")
+            key = str(row.get("entry_key") or "")
+            if subject in names or any(
+                f":{candidate}:" in key or key.endswith(f":{candidate}")
+                for candidate in names if candidate
+            ):
+                entries.append({
+                    "id": row.get("id"),
+                    "entry_key": key,
+                    "category": row.get("category"),
+                    "module": row.get("module") or payload.get("ns"),
+                    "chapter_index": row.get("chapter_index"),
+                    "revision": row.get("revision"),
+                    "info_type": row.get("info_type"),
+                    "layer": row.get("layer"),
+                    "origin": row.get("origin"),
+                    "payload": payload,
+                    "overlay": row.get("overlay"),
+                })
+        return sorted(
+            entries, key=lambda item: (int(item["chapter_index"] or 0), item["entry_key"]),
+        )
     if at_chapter is not None:
         records = _canonical_entries_from_changes(db, work_id, at_chapter)
     else:
@@ -1967,6 +2203,7 @@ def tick_timers(db: Any, work_id: str, chapter_index: int) -> list[dict]:
 def _derived_rows(
     db: Any, work_id: str, category: str, *,
     chapter_index: int | None = None, max_chapter: int | None = None,
+    min_chapter: int | None = None,
     json_path: str | None = None, json_value: str | None = None,
     participant: str | None = None, limit: int | None = None,
     offset: int = 0, count: bool = False,
@@ -1991,6 +2228,9 @@ def _derived_rows(
     if max_chapter is not None:
         query += " AND chapter_index<=?"
         params.append(max_chapter)
+    if min_chapter is not None:
+        query += " AND chapter_index>=?"
+        params.append(min_chapter)
     if json_path is not None and json_value is not None:
         query += " AND json_extract(payload_json, ?)=?"
         params.extend([json_path, json_value])
@@ -2014,13 +2254,35 @@ def _derived_rows(
 
 def list_scene_records(
     db: Any, work_id: str, *, chapter_index: int | None = None,
-    max_chapter: int | None = None, participant: str | None = None,
+    max_chapter: int | None = None, min_chapter: int | None = None,
+    participant: str | None = None,
+    limit: int = 100, offset: int = 0,
+) -> list[dict]:
+    if (
+        work_overlay(db, work_id) is not None
+        and chapter_index is None and min_chapter is None and offset == 0
+    ):
+        return overlay_scene_records(
+            db, work_id, max_chapter=max_chapter, participant=participant,
+            limit=limit,
+        )
+    return _scene_rows(
+        db, work_id, chapter_index=chapter_index,
+        max_chapter=max_chapter, min_chapter=min_chapter,
+        participant=participant, limit=limit, offset=offset,
+    )
+
+
+def _scene_rows(
+    db: Any, work_id: str, *, chapter_index: int | None = None,
+    max_chapter: int | None = None, min_chapter: int | None = None,
+    participant: str | None = None,
     limit: int = 100, offset: int = 0,
 ) -> list[dict]:
     rows = _derived_rows(
         db, work_id, "scene", chapter_index=chapter_index,
-        max_chapter=max_chapter, participant=participant,
-        limit=limit, offset=offset,
+        max_chapter=max_chapter, min_chapter=min_chapter,
+        participant=participant, limit=limit, offset=offset,
     )
     items = []
     for row in rows:
@@ -2054,6 +2316,28 @@ def list_cognition_records(
     max_chapter: int | None = None, holder: str | None = None,
     limit: int = 100, offset: int = 0,
 ) -> list[dict]:
+    if work_overlay(db, work_id) is not None:
+        # Overlay books inherit canon cognition through the canonical layer.
+        items: list[dict] = []
+        for row in overlay_canonical_rows(db, work_id, max_chapter):
+            payload = row.get("payload") or {}
+            if str(payload.get("ns") or "") != "cog":
+                continue
+            subject = str(payload.get("subject") or "")
+            if holder and subject != holder:
+                continue
+            items.append({
+                "holder": subject,
+                "type": _parse_delimited_value(
+                    str(payload.get("value") or ""),
+                ).get("type", "judgment"),
+                "content": payload.get("value"),
+                "audience": [subject],
+                "chapter": row.get("chapter_index"),
+                "evidence": payload.get("evidence"),
+                "source_document_id": None,
+            })
+        return items[offset: offset + limit]
     rows = _derived_rows(
         db, work_id, "cognition", chapter_index=chapter_index,
         max_chapter=max_chapter, json_path="$.holder",
@@ -2192,10 +2476,14 @@ def list_relation_records(
     known_entities = {
         entity["canonical_name"] for entity in list_entities(db, work_id)
     }
+    overlay = work_overlay(db, work_id)
+    if overlay is not None:
+        known_entities |= {
+            entity["canonical_name"]
+            for entity in list_entities(db, overlay["parent_id"])
+        }
     canonical_rel = 0
-    for record in list_story_records(
-        db, work_id, layer="canonical", status="active",
-    ):
+    for record in overlay_canonical_rows(db, work_id):
         payload = record["payload"]
         if str(payload.get("ns") or "") != "rel":
             continue
@@ -2978,4 +3266,8 @@ def audit_draft(
                         "detail": f"{unit} 支出 {spend}，当前账面 {balance}",
                     })
     return {"passed": not violations, "violations": violations}
+
+
+
+
 

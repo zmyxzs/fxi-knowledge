@@ -254,6 +254,8 @@ CONTEXT_FUNNEL_MAX_CHARS = 7_000
 CONTEXT_RECENT_WINDOW = 12
 CONTEXT_RESOLVED_GRACE = 3
 CONTEXT_HOT_COG_LIMIT = 6
+CONTEXT_RULE_LIMIT = 25
+CONTEXT_WARM_CHAR_BUDGET = 1_500
 
 
 def _split_names(value: Any) -> list[str]:
@@ -263,6 +265,82 @@ def _split_names(value: Any) -> list[str]:
         if chunk:
             parts.append(chunk)
     return parts
+
+
+class EntityMasker:
+    """Replace proper nouns with stable structural codes for de-identified beats.
+
+    Order matters: longer names are replaced first so "唐三" never eats a part of
+    "唐三藏", and the protagonist is always [主角].
+    """
+
+    def __init__(self, db: Any, work_id: str) -> None:
+        profile = archive.get_work_profile(db, work_id)
+        self.protagonist = str(profile.get("protagonist_name") or "").strip()
+        self.mapping: dict[str, str] = {}
+        people: list[str] = []
+        abilities: list[str] = []
+        assets: list[str] = []
+        places: list[str] = []
+        for row in archive.overlay_canonical_rows(db, work_id):
+            payload = row.get("payload") or {}
+            ns = str(payload.get("ns") or "")
+            subject = str(payload.get("subject") or "").strip()
+            key = str(payload.get("predicate") or "").strip()
+            if ns == "char":
+                # Only the subject is a person: slot names like identity or
+                # voiceprint must never enter the cast list.
+                if subject and subject not in people:
+                    people.append(subject)
+            elif ns == "rel":
+                for name in (subject, key):
+                    if name and name not in people:
+                        people.append(name)
+            elif ns == "ability" and key:
+                abilities.append(key)
+            elif ns == "asset" and key:
+                assets.append(key)
+            elif ns == "map" and key:
+                places.append(key)
+        if not self.protagonist and people:
+            self.protagonist = people[0]
+        if self.protagonist:
+            people = [self.protagonist] + [n for n in people if n != self.protagonist]
+        for index, name in enumerate(n for n in people if n):
+            code = "[主角]" if name == self.protagonist else f"[人物{_letter(index)}]"
+            self.mapping.setdefault(name, code)
+        for index, name in enumerate(dict.fromkeys(abilities), start=1):
+            self.mapping.setdefault(name, f"[能力{index}]")
+        for index, name in enumerate(dict.fromkeys(assets), start=1):
+            self.mapping.setdefault(name, f"[道具{index}]")
+        for index, name in enumerate(dict.fromkeys(places), start=1):
+            self.mapping.setdefault(name, f"[地点{index}]")
+        self._pattern = (
+            re.compile("|".join(
+                re.escape(name)
+                for name in sorted(self.mapping, key=len, reverse=True)
+            ))
+            if self.mapping else None
+        )
+
+    def mask(self, text: str) -> str:
+        if not self._pattern or not text:
+            return text
+        return self._pattern.sub(
+            lambda match: self.mapping.get(match.group(0), match.group(0)), text,
+        )
+
+    def legend(self) -> dict[str, str]:
+        return dict(sorted(self.mapping.items(), key=lambda item: item[1]))
+
+
+def _letter(index: int) -> str:
+    """1 -> A, 26 -> Z, 27 -> AA; keeps codes short for long casts."""
+    letters = ""
+    while index > 0:
+        index, remainder = divmod(index - 1, 26)
+        letters = chr(ord("A") + remainder) + letters
+    return letters
 
 
 class ContextFunnel:
@@ -340,6 +418,8 @@ class ContextFunnel:
         if self.protagonist and self.protagonist in chars:
             hot.add(self.protagonist)
         warm = sorted(set(chars) - hot)
+        # Keep the hot cast on hand: the rule block ranks by relevance to it.
+        self._hot_names = set(hot)
 
         sections: list[dict] = []
         hot_lines: list[str] = []
@@ -490,16 +570,45 @@ class ContextFunnel:
         ]
 
     def _rule_lines(self) -> list[str]:
+        """Rules folded to one line each, capped and relevance-ordered.
+
+        Fifty chapters already carry sixty rules; five hundred would drown the
+        prompt, so only rules mentioning a hot entity or the current map survive,
+        then the most recent ones, and the whole block is capped by characters.
+        """
         rows = sorted(
             self.by_ns.get("rule", []),
             key=lambda record: int(record.get("chapter_index") or 0),
             reverse=True,
         )
-        return [
-            f"- 规则·{str((record.get('payload') or {}).get('predicate') or '')}"
-            f"：{str((record.get('payload') or {}).get('value') or '')[:80]}"
-            for record in rows
-        ]
+        keywords = set(self._hot_names) | set(self._map_keywords())
+        scored: list[tuple[int, int, dict]] = []
+        for record in rows:
+            payload = record.get("payload") or {}
+            text = f"{payload.get('predicate') or ''}{payload.get('value') or ''}"
+            relevance = 1 if any(word in text for word in keywords if word) else 0
+            scored.append((relevance, int(record.get("chapter_index") or 0), record))
+        scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        lines: list[str] = []
+        used = 0
+        for _, _, record in scored[:CONTEXT_RULE_LIMIT]:
+            payload = record.get("payload") or {}
+            line = (
+                f"- 规则·{payload.get('predicate') or ''}"
+                f"：{str(payload.get('value') or '')[:80]}"
+            )
+            if used + len(line) > CONTEXT_WARM_CHAR_BUDGET:
+                break
+            used += len(line)
+            lines.append(line)
+        return lines
+
+    def _map_keywords(self) -> set[str]:
+        words: set[str] = set()
+        for record in self.by_ns.get("map", []):
+            payload = record.get("payload") or {}
+            words.add(str(payload.get("predicate") or ""))
+        return {word for word in words if word}
 
     def _consumed_assets(self) -> int:
         count = 0
@@ -1394,6 +1503,10 @@ class KnowledgeServer:
         max_chars = max(5_000, min(200_000, int(max_chars or 60_000)))
         profile = archive.get_work_profile(self.db, row["id"])
         read_layer = str(profile.get("read_layer") or "evidence")
+        # A work that actually holds canonical rows gets the canonical (funnel)
+        # path without anyone flipping the profile by hand.
+        if read_layer != "canonical" and self._has_canonical(row["id"]):
+            read_layer = "canonical"
         candidates: list[tuple[str, str, dict | None, str]] = []
         funnel_report: dict | None = None
 
@@ -1520,6 +1633,79 @@ class KnowledgeServer:
             "sections": sections,
             "markdown": "\n\n".join(section["content"] for section in sections),
             "funnel": funnel_report,
+        }
+
+    def canon_horizon(self, work: str | None, *, window: int = 15) -> dict:
+        """Canon facts just past the divergence: the transmigrator's cheat sheet."""
+        row = self.resolve_work(work)
+        report = archive.canon_horizon(self.db, row["id"], window=window)
+        report["work"] = row["title"]
+        return report
+
+    def deconstruct(
+        self, work: str | None, *, from_chapter: int, to_chapter: int,
+        mask_entities: bool = True,
+    ) -> dict:
+        """Strip the book down to beat skeletons, optionally de-identified."""
+        row = self.resolve_work(work)
+        work_id = row["id"]
+        scenes = archive.list_scene_records(
+            self.db, work_id, max_chapter=to_chapter, limit=10000,
+        )
+        masquerade = EntityMasker(self.db, work_id) if mask_entities else None
+        chapters: dict[int, dict] = {}
+        for scene in scenes:
+            chapter = int(scene.get("chapter") or 0)
+            if chapter < from_chapter or chapter > to_chapter:
+                continue
+            entry = chapters.setdefault(chapter, {
+                "chapter": chapter, "beats": [], "threads": [],
+            })
+            entry["beats"].append(self._beat(scene, masquerade))
+        for record in archive.overlay_canonical_rows(self.db, work_id):
+            payload = record.get("payload") or {}
+            chapter = int(record.get("chapter_index") or 0)
+            if chapter < from_chapter or chapter > to_chapter:
+                continue
+            ns = str(payload.get("ns") or "")
+            entry = chapters.setdefault(chapter, {
+                "chapter": chapter, "beats": [], "threads": [],
+            })
+            if ns == "thread":
+                entry["threads"].append({
+                    "thread": masquerade.mask(str(payload.get("predicate") or ""))
+                    if masquerade else payload.get("predicate"),
+                    "status": payload.get("status"),
+                    "summary": masquerade.mask(str(payload.get("summary") or ""))
+                    if masquerade else payload.get("summary"),
+                })
+            entry.setdefault("delta_categories", {})
+            entry["delta_categories"][ns] = entry["delta_categories"].get(ns, 0) + 1
+        ordered = [chapters[key] for key in sorted(chapters)]
+        return {
+            "work": row["title"],
+            "from_chapter": from_chapter,
+            "to_chapter": to_chapter,
+            "mask_entities": mask_entities,
+            "chapters": ordered,
+            "mask_legend": masquerade.legend() if masquerade else {},
+        }
+
+    def _beat(self, scene: dict, masquerade: "EntityMasker | None") -> dict:
+        def clean(value: Any) -> str:
+            text = str(value or "")
+            return masquerade.mask(text) if masquerade else text
+
+        return {
+            "name": clean(scene.get("name")),
+            "tag": scene.get("tag"),
+            "cause": clean(scene.get("cause")),
+            "narrative": clean(scene.get("narrative")),
+            "outcome": clean(scene.get("outcome")),
+            "participants": [
+                masquerade.mask(name) if masquerade else name
+                for name in scene.get("participants") or []
+            ],
         }
 
     def audit(self, work: str | None, *, llm: bool = False) -> dict:
@@ -2133,6 +2319,18 @@ class KnowledgeServer:
             **results[-1],
         }
 
+    def _has_canonical(self, work_id: str) -> bool:
+        with self.db.connection() as connection:
+            row = connection.execute(
+                """
+                SELECT 1 FROM kb_story_record
+                WHERE work_id=? AND layer='canonical' AND status='active'
+                LIMIT 1
+                """,
+                (work_id,),
+            ).fetchone()
+        return row is not None
+
     def _is_backfill(self, work_id: str, chapter_index: int) -> bool:
         """True when this chapter is older than what canonical already holds."""
         with self.db.connection() as connection:
@@ -2255,7 +2453,11 @@ class KnowledgeServer:
             results: list[dict] = []
 
             def apply_extractions(batch: list[dict]) -> None:
-                for extraction in batch:
+                # Waves finish out of order; apply in chapter order so a later
+                # chapter never loses to an earlier one still in flight.
+                for extraction in sorted(
+                    batch, key=lambda item: int(item["item"]["chapter_index"]),
+                ):
                     chapter = extraction["item"]
                     chapter_index = chapter["chapter_index"]
                     if extraction["error"]:
@@ -2702,6 +2904,24 @@ def handler_for(server: KnowledgeServer):
                         params.get("work"), query, params.get("kind"), limit,
                     ))
                     return
+                if parsed.path == "/api/canon_horizon":
+                    window = params.get("window")
+                    self._json(server.canon_horizon(
+                        params.get("work"),
+                        window=int(window) if window else 15,
+                    ))
+                    return
+                if parsed.path == "/api/deconstruct":
+                    start = params.get("from_chapter")
+                    end = params.get("to_chapter")
+                    mask = (params.get("mask_entities") or "1").strip() not in {"0", "false", "False"}
+                    self._json(server.deconstruct(
+                        params.get("work"),
+                        from_chapter=int(start) if start else 1,
+                        to_chapter=int(end) if end else int(start or 1),
+                        mask_entities=mask,
+                    ))
+                    return
                 if parsed.path == "/api/context":
                     chapter = params.get("chapter")
                     max_chars = params.get("max_chars")
@@ -2933,6 +3153,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
 
 
 
