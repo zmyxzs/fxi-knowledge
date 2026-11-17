@@ -1398,8 +1398,23 @@ def archive_update_warnings(
     return warnings
 
 
+NARRATIVE_STATE_PREDICATE_HINTS = (
+    "境界", "等级", "层数", "进度", "瓶颈", "突破", "伤势", "受伤",
+    "位置", "所在地", "心理状态", "心愿", "执念", "当前目标", "目标",
+    "信任", "怀疑", "敌意", "态度", "亲近", "好感", "欠", "库存",
+    "资产", "数量", "余额", "身上",
+)
+
+
+def looks_like_state_change(subject: str, predicate: str) -> bool:
+    """True when a narrative change is really an overwritable state entry."""
+    text = f"{subject}:{predicate}"
+    return any(hint in text for hint in NARRATIVE_STATE_PREDICATE_HINTS)
+
+
 def filter_archive_update_changes(
     changes: list[dict], state_delta_count: int | None = None,
+    *, narrative_only: bool = False,
 ) -> tuple[list[dict], list[str]]:
     from . import archive
 
@@ -1429,6 +1444,11 @@ def filter_archive_update_changes(
         subject = str(change.get("subject") or "").strip()
         predicate = str(change.get("predicate") or "").strip()
         if subject and predicate:
+            if narrative_only and looks_like_state_change(subject, predicate):
+                warnings.append(
+                    f"changes[{index}] {subject}:{predicate} 属于状态条目，叙事模式跳过"
+                )
+                continue
             change = {**change, "entry_key": f"{subject}:{predicate}"}
             valid.append(change)
             continue
@@ -1448,6 +1468,13 @@ def filter_archive_update_changes(
                 f"changes[{index}] entry_key 去掉模块前缀：{entry_key} -> {normalized}"
             )
             change = {**change, "entry_key": normalized}
+        if narrative_only:
+            key_subject, _, key_predicate = normalized.partition(":")
+            if looks_like_state_change(key_subject, key_predicate):
+                warnings.append(
+                    f"changes[{index}] {normalized} 属于状态条目，叙事模式跳过"
+                )
+                continue
         valid.append(change)
     return valid, warnings
 
@@ -1490,6 +1517,7 @@ def apply_archive_update(
     state_delta_count = len(state_deltas) if isinstance(state_deltas, list) else 0
     valid_changes, change_warnings = filter_archive_update_changes(
         changes, state_delta_count,
+        narrative_only=prompt_name != "archive-update",
     )
     warnings.extend(change_warnings)
     changes_applied = {"applied": 0, "archived": 0, "deleted": 0, "skipped": len(changes) - len(valid_changes)}

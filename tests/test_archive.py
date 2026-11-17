@@ -1972,3 +1972,31 @@ def test_archive_narrative_prompt_is_used_and_applied(tmp_path, monkeypatch) -> 
     records = archive.list_story_records(db, "w1", layer="canonical")
     assert records[0]["entry_key"] == "唐门:用毒规矩"
     db.close()
+
+
+def test_narrative_mode_skips_state_like_changes(tmp_path) -> None:
+    db = _db(tmp_path)
+    output = {"changes": [
+        {"module": "二", "info_type": "rule", "subject": "玄天功",
+         "predicate": "功法总纲", "value": "共九重", "evidence": "玄天功一共九重"},
+        {"module": "五", "info_type": "dynamic", "subject": "唐三",
+         "predicate": "心理状态", "value": "平静", "evidence": "他平静了下来"},
+        {"module": "五", "info_type": "dynamic", "subject": "唐三",
+         "predicate": "境界", "value": "第一重", "evidence": "第一重"},
+        {"entry_key": "唐三:当前目标", "module": "五", "info_type": "dynamic",
+         "value": "再现唐门辉煌", "evidence": "再现唐门辉煌"},
+    ]}
+    result = archive_extraction.apply_archive_update(
+        db, "w1", output, source_chapters=[1], previous_archive="（无原档案）",
+        prompt_name="archive-narrative", skip_state_changes=True,
+    )
+    assert result["valid"] is True
+    assert result["changes_applied"]["applied"] == 1
+    assert result["changes_applied"]["skipped"] == 3
+    keys = [
+        record["entry_key"]
+        for record in archive.list_story_records(db, "w1", layer="canonical")
+    ]
+    assert keys == ["玄天功:功法总纲"]
+    assert any("属于状态条目" in warning for warning in result["warnings"])
+    db.close()
