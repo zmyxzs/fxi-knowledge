@@ -1338,6 +1338,82 @@ def entity_alias_map(db: Any, work_id: str) -> dict[str, str]:
     return mapping
 
 
+IDENTITY_MEMBER_CAP = 6
+IDENTITY_CORE_NOUNS = (
+    "唐门", "外门", "内门", "工读生", "舍长", "弟子", "村民", "魂师",
+    "学生", "学徒", "学员", "传人", "少主", "长老", "铁匠", "村长",
+)
+TRANSIENT_MEMBER_HINTS = ("明日", "即将", "暂时", "当前", "自任", "兼", "临时")
+
+
+def _strip_transient_member(value: str) -> str:
+    """Drop parenthetical time/manner modifiers so members can be compared."""
+    def replace(match: re.Match) -> str:
+        inner = match.group(1)
+        if any(hint in inner for hint in TRANSIENT_MEMBER_HINTS):
+            return ""
+        return match.group(0)
+
+    text = re.sub(r"[（(]([^（）()]*)[）)]", replace, str(value or ""))
+    return text.strip()
+
+
+def _same_identity_member(left: str, right: str) -> bool:
+    """True when two identity members describe the same standing.
+
+    A single shared noun is not enough: "唐门外门弟子" and "玉小刚亲传弟子"
+    both end in 弟子 but are different identities. Two shared core nouns or a
+    high string similarity are required.
+    """
+    clean_left, clean_right = _strip_transient_member(left), _strip_transient_member(right)
+    if not clean_left or not clean_right:
+        return False
+    if clean_left == clean_right:
+        return True
+    if clean_left in clean_right or clean_right in clean_left:
+        return True
+    if _dice_similarity(clean_left, clean_right) >= 0.55:
+        return True
+    shared = [noun for noun in IDENTITY_CORE_NOUNS
+              if noun in clean_left and noun in clean_right]
+    return len(shared) >= 2
+
+
+def merge_identity_members(
+    members: list[str], incoming: list[str], *, op: str = "add",
+) -> tuple[list[str], list[str]]:
+    """Union identity members without duplicating the same standing."""
+    current = list(members)
+    changes: list[str] = []
+    for raw in incoming:
+        candidate = str(raw or "").strip()
+        if not candidate:
+            continue
+        match_index = next(
+            (index for index, existing in enumerate(current)
+             if _same_identity_member(existing, candidate)),
+            None,
+        )
+        if op == "remove":
+            if match_index is not None:
+                current.pop(match_index)
+                changes.append(f"-{candidate}")
+            continue
+        if match_index is None:
+            current.append(candidate)
+            changes.append(f"+{candidate}")
+        else:
+            existing = current[match_index]
+            if len(candidate) > len(existing):
+                current[match_index] = candidate
+                changes.append(f"~{existing}->{candidate}")
+    if len(current) > IDENTITY_MEMBER_CAP:
+        dropped = current[: len(current) - IDENTITY_MEMBER_CAP]
+        current = current[len(current) - IDENTITY_MEMBER_CAP:]
+        changes.extend(f"-{item}(超上限淘汰)" for item in dropped)
+    return current, changes
+
+
 def _split_members(value: str) -> list[str]:
     """Split a member list without breaking parenthetical groups.
 
@@ -1367,10 +1443,10 @@ def apply_canonical_rows(
 ) -> dict:
     """Write unified five-tuple rows, honouring scalar vs collection slots.
 
-    A collection slot (identity/status) keeps its members in the payload as a
-    list: ``add`` unions, ``remove`` subtracts, and only an explicit ``set``
-    replaces the whole set — so a character changing school does not erase the
-    identity written twenty chapters earlier.
+    ``identity`` accumulates members (deduplicated, capped), while every other
+    char slot is a scalar snapshot: an expired "脱力" from chapter 12 must not
+    sit next to a fresh state in chapter 50. The namespace is also written to
+    the ``module`` column so SQL can filter without parsing JSON.
     """
     applied = 0
     archived = 0
@@ -1404,22 +1480,18 @@ def apply_canonical_rows(
             collection = ns == "char" and op in {"add", "remove"}
             if collection:
                 members = list((before or {}).get("members") or [])
-                value = str(unified.get("val") or "").strip()
-                for part in _split_members(value):
-                    part = part.strip()
-                    if not part:
-                        continue
-                    if op == "add" and part not in members:
-                        members.append(part)
-                    elif op == "remove" and part in members:
-                        members.remove(part)
+                incoming = _split_members(str(unified.get("val") or ""))
+                members, member_changes = merge_identity_members(
+                    members, incoming, op=op,
+                )
+                for change in member_changes:
+                    payload.setdefault("member_log", []).append(change)
                 if not members:
-                    # Nothing left to keep: drop the row rather than store [].
                     if existing is not None:
                         connection.execute(
                             "DELETE FROM kb_story_record WHERE id=?", (existing["id"],),
                         )
-                        deleted += int(ns == "char")
+                        deleted += 1
                     continue
                 payload["members"] = members
                 payload["value"] = "、".join(members)
@@ -1437,7 +1509,8 @@ def apply_canonical_rows(
                         uuid.uuid4().hex, work_id, chapter_index,
                         str(row.get("category") or "fact"),
                         json.dumps(payload, ensure_ascii=False), entry_key,
-                        row.get("module"), str(row.get("info_type") or "dynamic"),
+                        ns or row.get("module"),
+                        str(row.get("info_type") or "dynamic"),
                         origin, _now(),
                     ),
                 )
@@ -1445,13 +1518,14 @@ def apply_canonical_rows(
                 connection.execute(
                     """
                     UPDATE kb_story_record
-                    SET payload_json=?, chapter_index=?, category=?, info_type=?,
-                        origin=?, revision=revision+1, status='active'
+                    SET payload_json=?, chapter_index=?, category=?, module=?,
+                        info_type=?, origin=?, revision=revision+1, status='active'
                     WHERE id=?
                     """,
                     (
                         json.dumps(payload, ensure_ascii=False), chapter_index,
                         str(row.get("category") or existing["category"]),
+                        ns or row.get("module") or existing["module"],
                         str(row.get("info_type") or existing["info_type"] or "dynamic"),
                         origin, existing["id"],
                     ),
@@ -1947,8 +2021,10 @@ def list_scene_records(
             "name": payload.get("name"),
             "chapter": row["chapter_index"],
             "participants": payload.get("participants") or [],
-            "cause": payload.get("causal_paragraph"),
-            "outcome": payload.get("causal_paragraph"),
+            "cause": payload.get("trigger") or payload.get("cause"),
+            "narrative": payload.get("narrative") or payload.get("proc"),
+            "outcome": payload.get("outcome"),
+            "tag": payload.get("tag"),
             "evidence": payload.get("evidence"),
             "source_document_id": payload.get("source_document_id"),
         })
@@ -2105,12 +2181,17 @@ def list_relation_records(
     # Unified extraction stores relations as ns=rel canonical rows
     # (entry_key rel:{from}:{to}, value "surface:师徒;attitude:敬重"). They must
     # be visible here or every new-book relation query silently returns nothing.
+    known_entities = {
+        entity["canonical_name"] for entity in list_entities(db, work_id)
+    }
+    canonical_rel = 0
     for record in list_story_records(
         db, work_id, layer="canonical", status="active",
     ):
         payload = record["payload"]
         if str(payload.get("ns") or "") != "rel":
             continue
+        canonical_rel += 1
         fields = _parse_delimited_value(str(payload.get("value") or ""))
         add_item(
             str(payload.get("subject") or "").strip(),
@@ -2119,6 +2200,18 @@ def list_relation_records(
             payload.get("value"), record.get("chapter_index"),
             payload.get("evidence"),
         )
+
+    # Once validated ns=rel rows exist, the legacy regex path only adds noise
+    # ("唐三 -> 魂师职业 / 兴趣"), so it is skipped for those works.
+    if known_entities:
+        validated = [
+            item for item in items
+            if item["from"] in known_entities and item["to"] in known_entities
+        ]
+        items = validated
+
+    if canonical_rel:
+        return items[offset:offset + limit]
 
     for record in list_story_records(
         db, work_id, layer="canonical", status="active",

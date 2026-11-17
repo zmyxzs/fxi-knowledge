@@ -2179,7 +2179,7 @@ def test_unified_reuses_thread_names_across_chapters(tmp_path) -> None:
                     "op": "open", "val": "status:progressing;who:唐三;summary:继续隐瞒"}],
     }, text="唐昊叮嘱唐三隐瞒双生武魂。")
     assert second["merged_keys"], "thread name should be aligned to the existing key"
-    rows = archive.list_story_records(db, "w1", category="thread")
+    rows = archive.list_story_records(db, "w1", category="thread", layer="evidence")
     names = {row["payload"].get("thread") for row in rows}
     assert names == {"双生武魂秘密"}
     assert any(row["payload"].get("transition") == "progressing" for row in rows)
@@ -2227,3 +2227,4 @@ def test_member_split_keeps_parenthetical_groups() -> None:
         "七舍舍长（自任、兼老大）", "一年级工读生",
     ]
     assert archive._split_members("唐门外门弟子,唐昊之子") == ["唐门外门弟子", "唐昊之子"]
+

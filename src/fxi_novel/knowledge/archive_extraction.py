@@ -1328,9 +1328,25 @@ UNIFIED_CHAR_SLOTS = {
 # Slots that accumulate instead of overwriting: collapsing them into one
 # scalar would erase earlier identities the moment a character changes school,
 # takes a new post, or gets injured.
-UNIFIED_COLLECTION_SLOTS = {"identity", "status"}
+# Slots that accumulate instead of overwriting. Only identity: a status such as
+# "脱力" or "双臂酸麻" is a single-chapter snapshot, and accumulating those turned
+# the slot into a rubbish bin (29 stale members after fifty chapters).
+UNIFIED_COLLECTION_SLOTS = {"identity"}
 UNIFIED_THREAD_OPS = {"open", "progressing", "blocked", "resolved"}
 UNIFIED_WRITE_OPS = {"set", "add", "remove"}
+UNIFIED_CATEGORY_BY_NS = {
+    "rel": "relation",
+    "cog": "cognition",
+    "thread": "thread",
+}
+# Deterministic slot routing: ability keys that are really a realm/state or a
+# manual are moved to where they belong, instead of being stored as skills.
+ABILITY_REALM_SUFFIXES = ("境界", "等级", "层数", "状态")
+ABILITY_ASSET_SUFFIXES = ("宝录", "秘籍", "笔记", "总纲", "图谱", "药典")
+VOICEPRINT_STATE_HINTS = (
+    "紫极魔瞳", "施放", "运转", "战斗中", "本章", "暂时", "受伤", "立即",
+)
+COG_CHAPTER_LIMIT = 2
 
 
 def _unified_prompt() -> str:
@@ -1409,10 +1425,14 @@ def build_unified_registry(
     return registry
 
 
-def normalize_unified_rows(output: dict) -> tuple[list[dict], list[str]]:
+def normalize_unified_rows(
+    output: dict, *, known_entities: set[str] | None = None,
+) -> tuple[list[dict], list[str]]:
     """Row-level validation: one bad row never invalidates the whole chapter."""
     warnings: list[str] = []
     rows: list[dict] = []
+    known = known_entities or set()
+    cog_seen = 0
     deltas = output.get("deltas")
     if not isinstance(deltas, list):
         if deltas is not None:
@@ -1440,6 +1460,42 @@ def normalize_unified_rows(output: dict) -> tuple[list[dict], list[str]]:
             if key in UNIFIED_COLLECTION_SLOTS and op not in {"add", "remove", "set"}:
                 warnings.append(f"deltas[{index}] 集合槽位 {key} 的 op={op} 非法，已跳过")
                 continue
+            if key == "status" and op != "set":
+                # status is a snapshot: force scalar semantics.
+                warnings.append(f"deltas[{index}] status 改为标量覆盖（原 op={op}）")
+                op = "set"
+            if key == "voiceprint" and any(
+                hint in value for hint in VOICEPRINT_STATE_HINTS
+            ):
+                warnings.append(
+                    f"deltas[{index}] voiceprint 写入的是单章状态而非常态锚点，已跳过"
+                )
+                continue
+        if ns == "cog":
+            if key in known:
+                # A person's name is a relation target, not a cognition topic.
+                ns, op = "rel", "set"
+                warnings.append(
+                    f"deltas[{index}] cog 主题是人名 {key}，改为 rel"
+                )
+            else:
+                cog_seen += 1
+                if cog_seen > COG_CHAPTER_LIMIT:
+                    warnings.append(
+                        f"deltas[{index}] cog 超过每章 {COG_CHAPTER_LIMIT} 条上限，已跳过"
+                    )
+                    continue
+        if ns == "ability":
+            if key.endswith(ABILITY_REALM_SUFFIXES):
+                warnings.append(
+                    f"deltas[{index}] ability {key} 实为境界/状态，改写入 realm_power"
+                )
+                ns, key = "char", "realm_power"
+            elif key.endswith(ABILITY_ASSET_SUFFIXES):
+                warnings.append(
+                    f"deltas[{index}] ability {key} 实为典籍，改写入 asset"
+                )
+                ns = "asset"
         allowed_ops = UNIFIED_THREAD_OPS if ns == "thread" else UNIFIED_WRITE_OPS
         if op not in allowed_ops:
             warnings.append(f"deltas[{index}] ns={ns} 不支持 op={op}，已跳过")
@@ -1478,25 +1534,28 @@ def apply_unified_output(
 
     warnings: list[str] = []
     scenes = [scene for scene in (output.get("scenes") or []) if isinstance(scene, dict)]
-    rows, row_warnings = normalize_unified_rows(output)
+    known_before = {
+        entity["canonical_name"] for entity in archive.list_entities(db, work_id)
+    }
+    rows, row_warnings = normalize_unified_rows(
+        output, known_entities=known_before,
+    )
     warnings.extend(row_warnings)
 
     # Register every scene participant as an entity, and align free-form keys
     # with the names already stored, *before* the chapter memory is written:
     # otherwise the projection would keep the un-normalised thread names.
-    known = {
-        entity["canonical_name"] for entity in archive.list_entities(db, work_id)
-    }
+    known = dict.fromkeys(known_before)
     participants: set[str] = set()
     for scene in scenes:
         participants.update(
             str(name).strip() for name in (scene.get("who") or [])
         )
-    for name in sorted(participants - known):
+    for name in sorted(participants - set(known)):
         if not name:
             continue
         archive.upsert_entity(db, work_id, name)
-        known.add(name)
+        known[name] = True
 
     existing_keys = archive.list_canonical_keys(db, work_id)
     alias_map = archive.entity_alias_map(db, work_id)
@@ -1539,17 +1598,21 @@ def apply_unified_output(
         "scenes": [
             {
                 "name": scene.get("name"),
+                # cause / narrative / outcome stay separate: the old code wrote
+                # one paragraph into both cause and outcome, so /api/events
+                # returned the same text twice.
+                "trigger": scene.get("cause"),
+                "narrative": scene.get("narrative") or scene.get("proc"),
+                "outcome": scene.get("outcome") or scene.get("out"),
                 "causal_paragraph": "；".join(
                     part for part in (
                         str(scene.get("cause") or "").strip(),
-                        str(scene.get("proc") or "").strip(),
-                        str(scene.get("out") or "").strip(),
+                        str(scene.get("narrative") or scene.get("proc") or "").strip(),
+                        str(scene.get("outcome") or scene.get("out") or "").strip(),
                     ) if part
                 ),
                 "participants": scene.get("who") or [],
                 "evidence": scene.get("ev"),
-                "trigger": scene.get("cause"),
-                "outcome": scene.get("out"),
                 "tag": scene.get("tag"),
             }
             for scene in scenes
@@ -1642,7 +1705,10 @@ def apply_unified_output(
             "entry_key": key,
             "subject": row["sub"],
             "predicate": row["key"],
-            "category": "fact",
+            # Store the namespace in the category/module columns too, so SQL can
+            # filter without parsing payload JSON.
+            "category": UNIFIED_CATEGORY_BY_NS.get(row["ns"], "fact"),
+            "module": row["ns"],
             "info_type": "dynamic" if row["ns"] in {"char", "ability", "asset", "rel"} else "rule",
             "op": "upsert",
             "value": row["val"],

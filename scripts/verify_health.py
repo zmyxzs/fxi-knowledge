@@ -123,7 +123,9 @@ TRANSITION_ALIASES = {
 
 def thread_turnover(db, work_id: str, *, chapters: int) -> dict:
     """Metric 3: threads must be reused across chapters, not invented per chapter."""
-    rows = archive.list_story_records(db, work_id, category="thread")
+    rows = archive.list_story_records(
+        db, work_id, category="thread", layer="evidence",
+    )
     by_name: dict[str, list[dict]] = {}
     for row in rows:
         name = str(row["payload"].get("thread") or "").strip()
@@ -206,5 +208,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
