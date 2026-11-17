@@ -1295,3 +1295,70 @@ draft 为空但 changes 非空   -> 同样放行
 真正瓶颈：每章重写整本九模块档案（占 77% 时间、77k/10 章的完成 token）
 下一刀必须是 archive_update 的形态改造，不是并发
 ```
+
+---
+
+## 24. cn realm：并发 6 实测（2026-11-17）
+
+### 24.1 两个 realm 的差别
+
+```text
+global:deepseek-v4.1-flash   账号池 2 个健康账号，第 3 个并发请求 503 no_healthy_account
+cn:deepseek-v4.1-flash       ping 并发 10 全部 200，未观察到限流
+```
+
+注意 key 也分权限：
+
+```text
+models.toml 里那把 key -> cn: 返回 403 realm_forbidden「密钥无权使用指定版本」
+FXI_NOVEL_DEEPSEEK_TOKEN -> cn: 与 global: 都能用
+```
+
+即：换 realm 要换 key，不是只改模型名。
+
+### 24.2 并发 6 的实测（同模型、同 10 章）
+
+```text
+              chapter_memory   archive_update   合计
+CN1 串行          120.6s           328.5s       449.1s
+CN6 并发 6         25.8s           264.7s       290.5s
+```
+
+```text
+chapter_memory  120.6s -> 25.8s   4.7×
+调用时间合计     105.1s -> 97.8s  （基本不变，单章中位 10.2s -> 9.9s）
+有效并行度       97.8 / 25.8 ≈ 3.8
+质量             reconcile 10/10 = 100%，重复组 0，两臂一致
+```
+
+并发 6 没有把单章拖慢（9.9s vs 10.2s），说明账号池确实扛得住。
+
+### 24.3 并发后瓶颈更集中
+
+```text
+CN6：archive_update 264.7s / 290.5s = 91%
+```
+
+`chapter_memory` 从 27% 的耗时降到 9%，剩下的全是每章重写整本档案。
+
+### 24.4 观察到的方差
+
+同样 10 章、同样参数、temperature=0，两臂的 `changes` 是 41 vs 73 条（canonical 40 vs 70 条），reconcile 都是 100%。说明**同一 prompt 的抽取条数并不稳定**，做 A/B 时不能只看一次运行的条数，要按多轮中位数比。
+
+### 24.5 落地
+
+```text
+FXI_KB_MEMORY_CONCURRENCY  默认 6（上限 16）
+                            跑 global realm 时要手动降到 2
+FXI_KB_LLM_MODEL           cn:deepseek-v4.1-flash（配套 cn 权限的 key）
+```
+
+### 24.6 50 章推算（cn + 并发 6）
+
+```text
+chapter_memory  50 × 9.9s / 3.8 ≈ 2 分钟
+archive_update  50 × 27–50s     ≈ 22–40 分钟（档案变长，单章递增）
+合计                            ≈ 25–42 分钟
+```
+
+并发已经把 `chapter_memory` 压到可忽略；要把 50 章压进 10 分钟以内，只能动 `archive_update` 的形态。
