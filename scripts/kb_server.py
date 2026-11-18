@@ -827,6 +827,7 @@ class KnowledgeServer:
         self.db = Database(database)
         self.db.initialize()
         archive.ensure_schema(self.db)
+        self._read_cache: dict[tuple, dict] = {}
         self.knowledge = KnowledgeService(
             KnowledgeRepository(self.db, embedding_indexing_enabled=False)
         )
@@ -1248,11 +1249,53 @@ class KnowledgeServer:
             "total": len(result), "items": result,
         }
 
+    def _state_stamp(self, work_id: str) -> tuple:
+        """Cheap fingerprint of a work's state, used to invalidate read caches."""
+        with self.db.connection() as connection:
+            change = connection.execute(
+                """
+                SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM kb_archive_change
+                WHERE work_id=?
+                """,
+                (work_id,),
+            ).fetchone()
+            document = connection.execute(
+                """
+                SELECT COUNT(*), COALESCE(MAX(version), 0) FROM kb_document
+                WHERE work_id=? AND status='active'
+                """,
+                (work_id,),
+            ).fetchone()
+        return (int(change[0]), int(change[1]), int(document[0]), int(document[1]))
+
+    def _cached_read(self, key: tuple, build) -> dict:
+        """Memoise an expensive read until the work's state stamp changes."""
+        cached = self._read_cache.get(key)
+        if cached is not None:
+            return cached
+        value = build()
+        if len(self._read_cache) >= 64:
+            self._read_cache.pop(next(iter(self._read_cache)))
+        self._read_cache[key] = value
+        return value
+
     def entity(
         self, name: str, work: str | None, at_chapter: int | None = None,
         *, limit: int = 20,
     ) -> dict:
         row = self.resolve_work(work)
+        key = (
+            "entity", row["id"], name, at_chapter, limit,
+            self._state_stamp(row["id"]),
+        )
+        return self._cached_read(
+            key,
+            lambda: self._entity_uncached(row, name, at_chapter, limit=limit),
+        )
+
+    def _entity_uncached(
+        self, row: dict, name: str, at_chapter: int | None, *, limit: int,
+    ) -> dict:
         canonical = archive.canonical_entries_for_entity(
             self.db, row["id"], name, at_chapter=at_chapter,
         )
@@ -1647,6 +1690,12 @@ class KnowledgeServer:
             else archive.next_chapter_index(self.db, row["id"])
         )
         max_chars = max(5_000, min(200_000, int(max_chars or 60_000)))
+        cache_key = (
+            "context", row["id"], chapter_index, funnel, max_chars,
+            self._state_stamp(row["id"]),
+        )
+        if cache_key in self._read_cache:
+            return self._read_cache[cache_key]
         profile = archive.get_work_profile(self.db, row["id"])
         read_layer = str(profile.get("read_layer") or "evidence")
         # A work that actually holds canonical rows gets the canonical (funnel)
@@ -1795,7 +1844,7 @@ class KnowledgeServer:
                 "chars": len(block),
             })
             remaining -= len(block)
-        return {
+        result = {
             "work": row["title"],
             "chapter_index": chapter_index,
             "read_layer": read_layer,
@@ -1806,6 +1855,10 @@ class KnowledgeServer:
             "markdown": "\n\n".join(section["content"] for section in sections),
             "funnel": funnel_report,
         }
+        if len(self._read_cache) >= 64:
+            self._read_cache.pop(next(iter(self._read_cache)))
+        self._read_cache[cache_key] = result
+        return result
 
     def canon_horizon(self, work: str | None, *, window: int = 15) -> dict:
         """Canon facts just past the divergence: the transmigrator's cheat sheet."""
@@ -3662,6 +3715,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
 
 
 

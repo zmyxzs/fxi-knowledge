@@ -1848,10 +1848,30 @@ def list_archive_changes(
     ]
 
 
+_REPLAY_CACHE: dict[tuple, list[dict]] = {}
+_REPLAY_CACHE_LIMIT = 8
+
+
 def _canonical_entries_from_changes(
     db: Any, work_id: str, at_chapter: int,
 ) -> list[dict]:
+    """Replay the change log up to ``at_chapter``, memoised per state version.
+
+    A whole-book replay touches ten thousand rows, which is far too slow to
+    repeat on every request; the cache key includes the row count and max rowid
+    of the covered window, so any new write invalidates it automatically.
+    """
     with db.connection() as connection:
+        stamp = connection.execute(
+            """
+            SELECT COUNT(*) AS n, COALESCE(MAX(rowid), 0) AS m
+            FROM kb_archive_change WHERE work_id=? AND chapter_index<=?
+            """,
+            (work_id, at_chapter),
+        ).fetchone()
+        cache_key = (work_id, at_chapter, int(stamp["n"]), int(stamp["m"]))
+        if cache_key in _REPLAY_CACHE:
+            return [dict(record) for record in _REPLAY_CACHE[cache_key]]
         rows = connection.execute(
             """
             SELECT * FROM kb_archive_change
@@ -1885,7 +1905,11 @@ def _canonical_entries_from_changes(
             "revision": 1,
             "status": "active",
         }
-    return list(state.values())
+    result = list(state.values())
+    if len(_REPLAY_CACHE) >= _REPLAY_CACHE_LIMIT:
+        _REPLAY_CACHE.pop(next(iter(_REPLAY_CACHE)))
+    _REPLAY_CACHE[cache_key] = [dict(record) for record in result]
+    return result
 
 
 def canonical_entries_for_entity(
@@ -1899,6 +1923,12 @@ def canonical_entries_for_entity(
     # Single-character aliases ("王", "哥", "儿") match half the cast as a
     # substring; only the exact queried name survives at that length.
     names = {item for item in names if item and (len(item) >= 2 or item == name)}
+    # An alias that is also its own registered character ("海神", "修罗神") must
+    # stay separate, or those deities' sheets merge into the protagonist's.
+    for other in list_entities(db, work_id):
+        other_name = str(other.get("canonical_name") or "")
+        if other_name and other_name != name:
+            names.discard(other_name)
     if work_overlay(db, work_id) is not None:
         # Fanon books read the inherited canon panel plus their own overlays.
         merged = overlay_canonical_rows(db, work_id, at_chapter)
@@ -2419,7 +2449,7 @@ def _canonical_cog_items(
             "chapter": row.get("chapter_index"),
             "evidence": payload.get("evidence"),
             "source_document_id": None,
-            "origin": "canon" if row.get("overlay_source") == "canon" else "fanon",
+            "origin": "fanon" if row.get("overlay_source") == "fanon" else "canon",
         })
     items.sort(key=lambda item: int(item.get("chapter") or 0))
     return items
@@ -3403,6 +3433,7 @@ def audit_draft(
                         "detail": f"{unit} 支出 {spend}，当前账面 {balance}",
                     })
     return {"passed": not violations, "violations": violations}
+
 
 
 
