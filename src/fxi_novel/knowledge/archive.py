@@ -1559,7 +1559,7 @@ def entity_alias_map(db: Any, work_id: str) -> dict[str, str]:
 
 # Only identity accumulates; every other char slot is a scalar snapshot.
 COLLECTION_SLOT_KEYS = {"identity"}
-IDENTITY_MEMBER_CAP = 8
+IDENTITY_MEMBER_CAP = 6
 IDENTITY_ROOT_SLOTS = 2
 IDENTITY_CORE_NOUNS = (
     "唐门", "外门", "内门", "工读生", "舍长", "弟子", "村民", "魂师",
@@ -1572,6 +1572,43 @@ IDENTITY_NOISE_HINTS = (
     "铜魂币", "金币", "银币", "工钱", "薪水", "月钱", "每日", "每天",
     "打扫", "负责", "杂役", "打杂", "看门", "跑腿", "做饭", "洗衣",
 )
+# Same school, three spellings: collapse before comparison.
+IDENTITY_CANONICAL_REWRITES = (
+    ("诺丁城初级魂师学院", "诺丁学院"),
+    ("诺丁初级魂师学院", "诺丁学院"),
+    ("史莱克皇家学院", "史莱克学院"),
+)
+# A status that lasts one chapter is scenery, not state. It must never be
+# stored, otherwise the slot fills with "脱力" / "疲惫" over hundreds of chapters.
+TRANSIENT_STATUS_WORDS = {
+    "脱力", "疲惫", "酸麻", "双臂酸麻", "气喘", "饥饿", "长高", "震惊",
+    "愤怒", "疑惑", "清醒", "内力消耗", "魂力消耗", "虚弱", "喘气",
+    "惊喜", "惊讶", "紧张", "兴奋", "发呆", "沉默", "尴尬",
+}
+PERSISTENT_STATUS_MARKERS = (
+    "伤", "毒", "残", "断", "疤", "病", "盲", "瘫", "封印", "诅咒",
+    "魂骨", "失去", "废", "痊愈", "恢复", "苏醒", "昏迷", "失明", "断臂",
+)
+
+
+def _rewrite_identity_name(value: str) -> str:
+    text = str(value or "").strip()
+    for source, target in IDENTITY_CANONICAL_REWRITES:
+        text = text.replace(source, target)
+    return text
+
+
+def _is_transient_status(value: str) -> bool:
+    """True for a one-chapter body/mood blip that must not enter the archive."""
+    text = str(value or "").strip()
+    if not text:
+        return True
+    if text in TRANSIENT_STATUS_WORDS:
+        return True
+    if any(marker in text for marker in PERSISTENT_STATUS_MARKERS):
+        return False
+    # Short labels with no persistence marker ("脱力", "疲惫") are transient.
+    return len(text) <= 4
 
 
 def _is_noise_identity(value: str) -> bool:
@@ -1590,21 +1627,32 @@ def _strip_transient_member(value: str) -> str:
     return text.strip()
 
 
+def _strip_trailing_parenthetical(value: str) -> str:
+    """Drop trailing "（明日入学）"-style modifiers before comparing names."""
+    text = str(value or "").strip()
+    while True:
+        stripped = re.sub(r"[（(][^（）()]*[）)]\s*$", "", text).strip()
+        if stripped == text or not stripped:
+            return text
+        text = stripped
+
+
 def _same_identity_member(left: str, right: str) -> bool:
     """True when two identity members describe the same standing.
 
     A single shared noun is not enough: "唐门外门弟子" and "玉小刚亲传弟子"
-    both end in 弟子 but are different identities. Two shared core nouns or a
-    high string similarity are required.
+    both end in 弟子 but are different identities. Substring containment, a
+    Dice score of 0.60 or two shared core nouns mean the same standing.
     """
-    clean_left, clean_right = _strip_transient_member(left), _strip_transient_member(right)
+    clean_left = _rewrite_identity_name(_strip_trailing_parenthetical(left))
+    clean_right = _rewrite_identity_name(_strip_trailing_parenthetical(right))
     if not clean_left or not clean_right:
         return False
     if clean_left == clean_right:
         return True
     if clean_left in clean_right or clean_right in clean_left:
         return True
-    if _dice_similarity(clean_left, clean_right) >= 0.55:
+    if _dice_similarity(clean_left, clean_right) >= 0.60:
         return True
     shared = [noun for noun in IDENTITY_CORE_NOUNS
               if noun in clean_left and noun in clean_right]
@@ -1620,10 +1668,13 @@ def merge_identity_members(
     are never dropped; later stage identities rotate out oldest-first so a
     five-hundred-chapter protagonist does not keep "诺丁学院工读生" forever.
     """
-    current = list(members)
+    current = [
+        _rewrite_identity_name(_strip_trailing_parenthetical(item))
+        for item in members
+    ]
     changes: list[str] = []
     for raw in incoming:
-        candidate = str(raw or "").strip()
+        candidate = _rewrite_identity_name(_strip_trailing_parenthetical(raw))
         if not candidate:
             continue
         if _is_noise_identity(candidate):
@@ -1646,6 +1697,7 @@ def merge_identity_members(
             changes.append(f"+{candidate}")
         else:
             existing = current[match_index]
+            # Keep the longer spelling: it carries the real institution name.
             if len(candidate) > len(existing):
                 current[match_index] = candidate
                 changes.append(f"~{existing}->{candidate}")
@@ -1869,7 +1921,12 @@ def _canonical_entries_from_changes(
             """,
             (work_id, at_chapter),
         ).fetchone()
-        cache_key = (work_id, at_chapter, int(stamp["n"]), int(stamp["m"]))
+        # Scope the cache to the database file: tests and servers reuse work
+        # ids like "w1" across different files, and a global key would collide.
+        cache_scope = str(getattr(db, "path", "") or f"mem:{id(db)}")
+        cache_key = (
+            cache_scope, work_id, at_chapter, int(stamp["n"]), int(stamp["m"]),
+        )
         if cache_key in _REPLAY_CACHE:
             return [dict(record) for record in _REPLAY_CACHE[cache_key]]
         rows = connection.execute(
@@ -3433,6 +3490,7 @@ def audit_draft(
                         "detail": f"{unit} 支出 {spend}，当前账面 {balance}",
                     })
     return {"passed": not violations, "violations": violations}
+
 
 
 

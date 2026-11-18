@@ -2277,14 +2277,24 @@ def test_asset_doc_keys_merge_by_core_words() -> None:
 def test_status_slot_is_scalar_and_identity_is_capped() -> None:
     rows, warnings = archive_extraction.normalize_unified_rows({"deltas": [
         {"ns": "char", "sub": "唐三", "key": "status", "op": "add", "val": "脱力"},
+        {"ns": "char", "sub": "唐三", "key": "status", "op": "add",
+         "val": "右腿被曼陀罗蛇咬穿，毒性未清"},
     ]})
-    assert rows and rows[0]["op"] == "set"
+    # 瞬时状态被拦下，持久伤病保留且强制标量语义
+    assert len(rows) == 1, rows
+    assert rows[0]["op"] == "set"
+    assert "曼陀罗蛇" in rows[0]["val"]
+    assert any("瞬时状态" in warning for warning in warnings)
     members, changes = archive.merge_identity_members(
         ["唐门弟子", "诺丁学院工读生"],
         ["工读生（明日入学）", "诺丁初级魂师学院工读生", "七舍舍长"],
     )
-    assert "诺丁初级魂师学院工读生" in members
-    assert len(members) <= archive.IDENTITY_MEMBER_CAP
+    # 三处校名写法统一为“诺丁学院”，并去重挂靠
+    assert members[0] == "唐门弟子"
+    assert any("诺丁学院" in item for item in members)
+    assert not any("诺丁初级魂师学院" in item or "诺丁城初级魂师学院" in item
+                   for item in members)
+    assert len(members) <= archive.IDENTITY_MEMBER_CAP == 6
     assert changes
 
 
@@ -2303,7 +2313,7 @@ def test_overlay_truncates_canon_at_divergence(tmp_path) -> None:
         "new_aliases": [],
         "deltas": [
             {"ns": "char", "sub": "唐三", "key": "status", "op": "set",
-             "val": "十级", "ev": "e"},
+             "val": "右臂被铁锤砸伤未愈，十级魂力", "ev": "e"},
             {"ns": "ability", "sub": "唐三", "key": "玄天功", "op": "set",
              "val": "第一重", "ev": "e"},
         ],
@@ -2314,7 +2324,7 @@ def test_overlay_truncates_canon_at_divergence(tmp_path) -> None:
         "new_aliases": [],
         "deltas": [
             {"ns": "char", "sub": "唐三", "key": "status", "op": "set",
-             "val": "四十级", "ev": "e"},
+             "val": "右臂痊愈，四十级魂力", "ev": "e"},
             {"ns": "ability", "sub": "唐三", "key": "魂骨", "op": "set",
              "val": "外附魂骨", "ev": "e"},
         ],
@@ -2331,11 +2341,11 @@ def test_overlay_truncates_canon_at_divergence(tmp_path) -> None:
                     "outcome": "o", "ev": "e"}],
         "new_aliases": [],
         "deltas": [{"ns": "char", "sub": "唐三", "key": "status", "op": "set",
-                    "val": "同人状态", "ev": "e"}],
+                    "val": "右臂伤势痊愈，魂力被封印", "ev": "e"}],
     }, text="t")
     rows = archive.overlay_canonical_rows(db, "fanon")
     by_key = {row["entry_key"]: row["payload"] for row in rows}
-    assert by_key["char:唐三:status"]["value"] == "同人状态"
+    assert by_key["char:唐三:status"]["value"] == "右臂伤势痊愈，魂力被封印"
     assert by_key["ability:唐三:玄天功"]["value"] == "第一重"
     # A canon fact that only appears after the divergence chapter stays hidden.
     assert "ability:唐三:魂骨" not in by_key
@@ -2628,5 +2638,35 @@ def test_identity_lru_keeps_roots_and_caps_stage_identities() -> None:
     )
     assert all("铜魂币" not in item for item in members)
     assert any("杂活" in item for item in changes)
+
+
+
+
+def test_event_records_keep_cause_narrative_outcome_distinct(tmp_path) -> None:
+    db = _db(tmp_path)
+    archive.upsert_entity(db, "w1", "唐三")
+    archive_extraction.apply_unified_output(db, "w1", 1, {
+        "scenes": [{
+            "name": "山顶晨修",
+            "who": ["唐三"],
+            "cause": "唐三想突破玄天功第一重，天没亮就上山。",
+            "proc": "他在山顶盘坐吐纳，盯着东方紫气。",
+            "out": "瓶颈仍未破，他已卡了三个月。",
+            "tag": "setback",
+            "ev": "依旧无法冲破第一重的瓶颈",
+        }],
+        "new_aliases": [],
+        "deltas": [],
+    }, text="t")
+    items = archive.list_scene_records(db, "w1", chapter_index=1)
+    assert len(items) == 1
+    scene = items[0]
+    assert "天没亮就上山" in scene["cause"]
+    assert "盘坐吐纳" in scene["narrative"]
+    assert "卡了三个月" in scene["outcome"]
+    assert scene["cause"] != scene["outcome"]
+    assert scene["narrative"] != scene["outcome"]
+    db.close()
+
 
 

@@ -1347,6 +1347,21 @@ VOICEPRINT_STATE_HINTS = (
     "紫极魔瞳", "施放", "运转", "战斗中", "本章", "暂时", "受伤", "立即",
 )
 COG_CHAPTER_LIMIT = 2
+# A cognition row whose topic is really world lore belongs in rule/世界.
+COG_WORLD_RULE_HINTS = (
+    "之道", "格局", "帝国", "铁律", "体系", "规则", "年限", "制度", "大陆",
+)
+# "武魂" endings are usually a one-chapter battle observation, except these.
+COG_KEEP_WUHUN_HINTS = ("双生", "先天")
+# Sub-techniques collapse into their parent skill instead of fanning out.
+ABILITY_SKILL_ALIASES = {
+    "乌黑小锤": "昊天锤",
+    "唐门轻功": "鬼影迷踪",
+    "铸造锤法": "乱披风锤法",
+    "甩手箭": "唐门暗器",
+    "唐门暗器机括术": "唐门暗器",
+    "暗器百解": "唐门暗器",
+}
 COG_CONTENT_PREFIX = re.compile(
     r"^\s*(?:type\s*[:=]\s*[a-z_]+\s*[;；,，]?\s*)+", re.IGNORECASE,
 )
@@ -1459,6 +1474,8 @@ def normalize_unified_rows(
     output: dict, *, known_entities: set[str] | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Row-level validation: one bad row never invalidates the whole chapter."""
+    from . import archive
+
     warnings: list[str] = []
     rows: list[dict] = []
     known = known_entities or set()
@@ -1490,10 +1507,18 @@ def normalize_unified_rows(
             if key in UNIFIED_COLLECTION_SLOTS and op not in {"add", "remove", "set"}:
                 warnings.append(f"deltas[{index}] 集合槽位 {key} 的 op={op} 非法，已跳过")
                 continue
-            if key == "status" and op != "set":
-                # status is a snapshot: force scalar semantics.
-                warnings.append(f"deltas[{index}] status 改为标量覆盖（原 op={op}）")
-                op = "set"
+            if key == "status":
+                if op != "set":
+                    # status is a snapshot: force scalar semantics.
+                    warnings.append(f"deltas[{index}] status 改为标量覆盖（原 op={op}）")
+                    op = "set"
+                if archive._is_transient_status(value):
+                    # "脱力"/"疲惫" lasts one chapter; storing it turns the slot
+                    # into a rubbish bin over a long book.
+                    warnings.append(
+                        f"deltas[{index}] status「{value}」属瞬时状态，不入档"
+                    )
+                    continue
             if key == "voiceprint" and any(
                 hint in value for hint in VOICEPRINT_STATE_HINTS
             ):
@@ -1508,6 +1533,18 @@ def normalize_unified_rows(
                 warnings.append(
                     f"deltas[{index}] cog 主题是人名 {key}，改为 rel"
                 )
+            elif any(word in key for word in COG_WORLD_RULE_HINTS):
+                warnings.append(
+                    f"deltas[{index}] cog「{key}」属世界规则，改写为 rule/世界"
+                )
+                ns, subject = "rule", "世界"
+            elif key.endswith("武魂") and not any(
+                keep in key for keep in COG_KEEP_WUHUN_HINTS
+            ):
+                warnings.append(
+                    f"deltas[{index}] cog「{key}」是单章战斗观察，已丢弃"
+                )
+                continue
             else:
                 cog_seen += 1
                 if cog_seen > COG_CHAPTER_LIMIT:
@@ -1516,16 +1553,22 @@ def normalize_unified_rows(
                     )
                     continue
         if ns == "ability":
+            if key in ABILITY_SKILL_ALIASES:
+                merged = ABILITY_SKILL_ALIASES[key]
+                warnings.append(
+                    f"deltas[{index}] ability「{key}」并入主技能「{merged}」"
+                )
+                key = merged
             if key.endswith(ABILITY_REALM_SUFFIXES):
                 warnings.append(
                     f"deltas[{index}] ability {key} 实为境界/状态，改写入 realm_power"
                 )
-                ns, key = "char", "realm_power"
+                ns, key, op = "char", "realm_power", "set"
             elif key.endswith(ABILITY_ASSET_SUFFIXES):
                 warnings.append(
-                    f"deltas[{index}] ability {key} 实为典籍，改写入 asset"
+                    f"deltas[{index}] ability {key} 实为典籍，改写入 rule/功法总纲"
                 )
-                ns = "asset"
+                ns, subject = "rule", "功法总纲"
         if ns == "asset" and any(
             word in key for word in ASSET_DENY_KEYWORDS
         ):
@@ -2370,6 +2413,7 @@ async def extract_storyline_network_with_openai(
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"]
     return parse_storyline_network_output(content)
+
 
 
 
