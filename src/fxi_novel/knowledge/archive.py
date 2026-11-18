@@ -544,9 +544,20 @@ def overlay_canonical_rows(
     chapter one of the derivative cannot know canon chapter 40. Rows are merged
     by entry_key, so the fanon shadows a canon fact without copying the table.
     """
-    fanon_rows = list_story_records(
-        db, work_id, layer="canonical", at_chapter=at_chapter, status=status,
-    )
+    if at_chapter is None:
+        fanon_rows = list_story_records(
+            db, work_id, layer="canonical", status=status,
+        )
+    else:
+        # Replay instead of filtering on chapter_index: a canonical row carries
+        # the chapter that last touched it, so "chapter_index <= N" would drop
+        # every fact updated later — including the protagonist's whole panel.
+        fanon_rows = _canonical_entries_from_changes(db, work_id, at_chapter)
+        if not fanon_rows:
+            fanon_rows = list_story_records(
+                db, work_id, layer="canonical", at_chapter=at_chapter,
+                status=status,
+            )
     overlay = work_overlay(db, work_id)
     if overlay is None:
         return fanon_rows
@@ -1546,6 +1557,8 @@ def entity_alias_map(db: Any, work_id: str) -> dict[str, str]:
     return mapping
 
 
+# Only identity accumulates; every other char slot is a scalar snapshot.
+COLLECTION_SLOT_KEYS = {"identity"}
 IDENTITY_MEMBER_CAP = 8
 IDENTITY_ROOT_SLOTS = 2
 IDENTITY_CORE_NOUNS = (
@@ -1716,7 +1729,11 @@ def apply_canonical_rows(
                     f"stale change for {entry_key}: {chapter_index} < "
                     f"{existing['chapter_index']}"
                 )
-            collection = ns == "char" and op in {"add", "remove", "set"}
+            collection = (
+                ns == "char"
+                and str(unified.get("key") or "") in COLLECTION_SLOT_KEYS
+                and op in {"add", "remove", "set"}
+            )
             if collection:
                 members = list((before or {}).get("members") or [])
                 if op == "set":
@@ -1879,6 +1896,9 @@ def canonical_entries_for_entity(
     if entity:
         names.add(str(entity.get("canonical_name") or name))
         names.update(str(alias) for alias in entity.get("aliases") or [])
+    # Single-character aliases ("王", "哥", "儿") match half the cast as a
+    # substring; only the exact queried name survives at that length.
+    names = {item for item in names if item and (len(item) >= 2 or item == name)}
     if work_overlay(db, work_id) is not None:
         # Fanon books read the inherited canon panel plus their own overlays.
         merged = overlay_canonical_rows(db, work_id, at_chapter)
@@ -1951,14 +1971,21 @@ def canonical_entries_for_entity(
         ]
     matched = []
     for record in records:
-        payload = record["payload"]
-        text = " ".join([
-            str(record.get("entry_key") or ""),
-            str(payload.get("subject") or ""),
-            str(payload.get("entity") or ""),
-            str(payload.get("predicate") or ""),
-        ])
-        if any(candidate and candidate in text for candidate in names):
+        payload = record.get("payload") or {}
+        ns = str(payload.get("ns") or "")
+        entry_key = str(record.get("entry_key") or "")
+        parts = entry_key.split(":")
+        subject = str(payload.get("subject") or payload.get("entity") or "")
+        subject_key = parts[1] if len(parts) > 2 else ""
+        # Compare name fields exactly: substring matching pulled strangers in
+        # ("王圣" matched the alias "王" and polluted the dossier).
+        if subject in names or subject_key in names:
+            matched.append(record)
+            continue
+        if ns == "rel" and str(payload.get("predicate") or "") in names:
+            matched.append(record)
+            continue
+        if ns == "rel" and len(parts) > 2 and parts[2] in names:
             matched.append(record)
     return matched
 
@@ -3376,6 +3403,7 @@ def audit_draft(
                         "detail": f"{unit} 支出 {spend}，当前账面 {balance}",
                     })
     return {"passed": not violations, "violations": violations}
+
 
 
 
