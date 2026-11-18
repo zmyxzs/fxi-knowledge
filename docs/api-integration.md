@@ -586,3 +586,73 @@ curl -X POST http://127.0.0.1:8766/api/writing/scene_pack -H 'Content-Type: appl
 | `scene_pack` | `cast`（voiceprint/identity/realm_power/status/ability/asset）/ `relations` / `information_gaps` / `location` | 单章正文扩写的高浓度表演包 |
 
 `GET /api/writing/intents` 返回 4 类 intent 的说明，可直接转成 tool schema。
+
+
+---
+
+## 12. 作品隔离与双层继承（作者连载 vs 拆书母库）
+
+### 12.1 作品分类（`kb_works_meta`）
+
+| 字段 | 说明 |
+|---|---|
+| `work_id` | 主键 |
+| `work_type` | `reference_canon`（其他作者原著/拆书资料，**只读保护**）/ `author_work`（作者自己的连载作品，可写） |
+| `mode` | `fanfic` / `original` |
+| `parent_work_id` | 同人绑定的母库 |
+| `fork_at_chapter` | 同人起点锚定的原著章号 |
+| `current_chapter` | 作者当前连载章号 |
+| `protagonist` | 本作主角 |
+| `settings_json` | 私设（初始 deltas）原文 |
+
+首次访问 `GET /api/works/catalog` 会自动为所有存量作品回填元数据：有 canonical 内容的默认视为 `reference_canon`，空作品默认 `author_work`。
+
+### 12.2 作品目录与建号绑定
+
+```bash
+# 书架分组
+curl http://127.0.0.1:8766/api/works/catalog
+# → {"my_works":[…], "reference_works":[…], "total":2}
+
+# 建号 + 自然语言起点自动定位
+curl -X POST http://127.0.0.1:8766/api/works/create_or_bind \
+  -H 'X-API-Key: <key>' -H 'Content-Type: application/json' -d '{
+    "title": "斗罗同人：从诺丁学院开始", "mode": "fanfic",
+    "parent_work": "斗罗大陆", "start_anchor_query": "诺丁学院",
+    "protagonist": "林玄",
+    "initial_deltas": [
+      {"ns":"char","sub":"林玄","key":"identity","op":"set","val":"诺丁学院七舍工读生","ev":"私设"},
+      {"ns":"ability","sub":"林玄","key":"破妄洞悉之瞳","op":"set","val":"可看破武魂本质与技能破绽","ev":"金手指"}
+    ]}'
+```
+
+`start_anchor_query` 的定位打分：场景名含锚点 +5、场景正文含锚点 +2、章节记忆出现次数 +min(n,5)，然后在得分 ≥ max(4, 0.6×最高分) 的章节里取**最早**的一章（"初次抵达"优先于"被提及最多"）。实测「诺丁学院」→ **ch18**（候选 ch18=9 / ch19=8 / ch56=7 / ch16=4 / ch20=4），并返回 `anchor_excerpt` 与 `participants=["唐三","老杰克"]`。
+
+### 12.3 双层叠加继承（母库 ≤ fork + 本书 ≤ current）
+
+`plan_pack` / `query` / `scene_pack` / `fanfic_horizon` 对 `author_work` 一律走 `archive.layered_canonical_rows()`：
+
+1. 底层：`parent_work_id` 在 `chapter <= fork_at_chapter` 的 canonical 记录；
+2. 上层：本作 `chapter <= at_chapter` 的 canonical，按 `entry_key` 覆盖（返回体带 `layer_source: author_overlay`）；
+3. 原创主角/金手指（如 `ability:林玄:破妄洞悉之瞳`）直接并入；
+4. 母库写入路径完全封闭——`layered_canonical_rows` 只读，母库 canonical 条数不变。
+
+### 12.4 章节完稿归档
+
+```bash
+curl -X POST http://127.0.0.1:8766/api/writing/commit_chapter \
+  -H 'X-API-Key: <key>' -H 'Content-Type: application/json' -d '{
+    "work": "斗罗同人：从诺丁学院开始", "my_chapter": 1,
+    "canon_ref_chapter": 19, "advance_fork_chapter": true,
+    "title": "第1章 七舍初见", "prose": "林玄背着断刃古剑走进七舍…",
+    "deltas": [{"ns":"asset","sub":"林玄","key":"唐门武学","op":"set","val":"提前学到的唐门入门武学","ev":"正文"}],
+    "scenes": [{"name":"七舍初见","who":["林玄","唐三"],"cause":"…","narrative":"…","outcome":"…","tag":"reveal","ev":"正文"}]
+  }'
+```
+
+- 目标为 `reference_canon` → **HTTP 400**：`该作品是拆书参考资料库（reference_canon），只读保护，禁止写入正文章节`
+- 成功时：`deltas` 走与拆书相同的规范化管线（含 `sub_items`/`related_keys`/changelog），`current_chapter` +1，`advance_fork_chapter=true` 时同步推进 `fork_at_chapter`。
+
+### 12.5 先知截胡雷达的截胡过滤
+
+传入 `fanfic_work` 后，母库未来机缘中**已被本书获取或原创**的同名 `asset/ability` 会被移出 `interceptable_opportunities`，并列入 `already_intercepted`。实测：作者提前拿到「唐门武学」后，清单 12 → 11，`already_intercepted: ["唐门武学"]`。

@@ -15,6 +15,7 @@ storyline network. No chapter text is re-read and nothing is written.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable
 
 from . import archive
@@ -45,8 +46,12 @@ def _clip(value: Any, limit: int) -> str:
 def _entries(
     db: Any, work_id: str, at_chapter: int | None,
 ) -> list[dict]:
-    """Canonical rows as of a chapter, overlay-aware, newest first."""
-    rows = archive.overlay_canonical_rows(db, work_id, at_chapter)
+    """Canonical rows as of a chapter, two-layer aware, newest first.
+
+    For an author work bound to a reference canon the base is the parent cut at
+    ``fork_at_chapter`` and the author's own rows overlay it by ``entry_key``.
+    """
+    rows = archive.layered_canonical_rows(db, work_id, at_chapter)
     rows.sort(key=lambda row: int(row.get("chapter_index") or 0), reverse=True)
     return rows
 
@@ -620,6 +625,18 @@ def fanfic_horizon(
             "turn": f"{_clip(scene.get('cause'), 50)} → {_clip(scene.get('outcome'), 50)}",
         })
     events.sort(key=lambda item: int(item.get("chapter") or 0))
+    taken: set[str] = set()
+    if fanfic_work_id:
+        # Anything the author already grabbed (or invented) stops being an
+        # interception target: the butterfly effect has already landed.
+        for row in archive.layered_canonical_rows(db, fanfic_work_id, None):
+            payload = row.get("payload") or {}
+            ns = str(payload.get("ns") or row.get("module") or "")
+            if ns in {"asset", "ability"}:
+                taken.add(_name_of(row))
+        opportunities = [
+            item for item in opportunities if item["name"] not in taken
+        ]
     return {
         "canon_work": canon_work_id,
         "fanfic_work": fanfic_work_id,
@@ -629,7 +646,157 @@ def fanfic_horizon(
         "world_state_at_divergence": world_state,
         "interceptable_opportunities": opportunities[:40],
         "upcoming_canon_events": events[:40],
+        "already_intercepted": sorted(taken & set(
+            _future_names(db, canon_work_id, divergence_chapter, lookahead)
+        )),
         "zero_copy": True,
+    }
+
+
+def _future_names(
+    db: Any, canon_work_id: str, divergence_chapter: int, lookahead: int,
+) -> list[str]:
+    return [
+        _name_of(row)
+        for row in archive.list_story_records(
+            db, canon_work_id, layer="canonical", status="active",
+        )
+        if divergence_chapter < int(row.get("chapter_index") or 0)
+        <= divergence_chapter + lookahead
+        and str((row.get("payload") or {}).get("ns") or row.get("module") or "")
+        in {"asset", "ability", "map"}
+    ]
+
+
+def locate_anchor(
+    db: Any, parent_work_id: str, query: str, *, limit: int = 5,
+) -> dict:
+    """Find the canon chapter whose content best matches a natural-language hook.
+
+    Scored by how many times the anchor phrase appears in the chapter's scenes
+    and chapter memory; ties break towards the earlier chapter, because a fork
+    should start where the reader first meets the place.
+    """
+    needle = str(query or "").strip()
+    if not needle:
+        raise ValueError("start_anchor_query 不能为空")
+    scores: dict[int, int] = {}
+    participants: dict[int, list[str]] = {}
+    name_hits: set[int] = set()
+    for scene in archive.list_scene_records(db, parent_work_id, limit=20000):
+        chapter = _chapter_of(scene)
+        title = str(scene.get("name") or "")
+        body = " ".join([
+            str(scene.get("cause") or ""),
+            str(scene.get("narrative") or ""),
+            str(scene.get("outcome") or ""),
+        ])
+        if needle in title:
+            # A scene literally named after the anchor is the strongest signal.
+            scores[chapter] = scores.get(chapter, 0) + 5
+            name_hits.add(chapter)
+        elif needle in body:
+            scores[chapter] = scores.get(chapter, 0) + 2
+        if needle in title or needle in body:
+            participants.setdefault(chapter, [])
+            for name in scene.get("participants") or []:
+                if name not in participants[chapter]:
+                    participants[chapter].append(name)
+    for document in archive.list_documents(
+        db, parent_work_id, kind="chapter_memory",
+    ):
+        match = re.match(r"(?:batch|chapter):(\d+)", str(document.get("scope_key") or ""))
+        chapter = int(match.group(1)) if match else 0
+        text = str(document.get("content_markdown") or "")
+        hits = text.count(needle)
+        if hits and chapter:
+            scores[chapter] = scores.get(chapter, 0) + min(hits, 5)
+    if not scores:
+        return {
+            "query": needle, "matched": False, "fork_at_chapter": None,
+            "candidates": [], "anchor_excerpt": "", "participants": [],
+        }
+    ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+    top = ranked[0][1]
+    # "First meeting" beats "most mentions": a fork belongs where the reader
+    # walks into the place, not where the book talks about it the most.
+    strong = [chapter for chapter, score in ranked if score >= max(4, top * 0.6)]
+    best_chapter = min(strong) if strong else ranked[0][0]
+    memories = {
+        int(m.group(1)): document
+        for document in archive.list_documents(
+            db, parent_work_id, kind="chapter_memory",
+        )
+        if (m := re.match(r"(?:batch|chapter):(\d+)", str(document.get("scope_key") or "")))
+    }
+    excerpt = ""
+    memory = memories.get(best_chapter)
+    if memory:
+        text = str(memory.get("content_markdown") or "")
+        position = text.find(needle)
+        start = max(0, position - 120) if position >= 0 else 0
+        excerpt = _clip(text[start: start + 320], 320)
+    return {
+        "query": needle,
+        "matched": True,
+        "fork_at_chapter": best_chapter,
+        "candidates": [
+            {"chapter": chapter, "score": score}
+            for chapter, score in ranked[:limit]
+        ],
+        "anchor_excerpt": excerpt,
+        "participants": participants.get(best_chapter, []),
+    }
+
+
+def commit_chapter(
+    db: Any, work_id: str, *,
+    my_chapter: int, title: str, prose: str,
+    deltas: list[dict] | None = None,
+    scenes: list[dict] | None = None,
+    canon_ref_chapter: int | None = None,
+    advance_fork_chapter: bool = False,
+) -> dict:
+    """Archive one finished chapter of an author work.
+
+    Reference canons are read-only: writing a chapter into someone else's book
+    would corrupt the shared library, so that path is refused outright.
+    """
+    from . import archive_extraction
+
+    meta = archive.get_works_meta(db, work_id) or {}
+    if meta.get("work_type") != archive.WORK_KIND_AUTHOR:
+        raise ValueError(
+            "该作品是拆书参考资料库（reference_canon），只读保护，禁止写入正文章节"
+        )
+    if not str(prose or "").strip():
+        raise ValueError("prose 不能为空")
+    output = {
+        "deltas": list(deltas or []),
+        "scenes": list(scenes or []),
+        "new_aliases": [],
+    }
+    applied = archive_extraction.apply_unified_output(
+        db, work_id, int(my_chapter), output,
+        text=str(prose), prompt_name="writing-commit",
+        prompt_version="1", model="author",
+    )
+    new_chapter = max(int(meta.get("current_chapter") or 1), int(my_chapter)) + 1
+    fields: dict[str, Any] = {"current_chapter": new_chapter}
+    if advance_fork_chapter and canon_ref_chapter:
+        fields["fork_at_chapter"] = int(canon_ref_chapter)
+    updated = archive.upsert_works_meta(db, work_id, **fields)
+    return {
+        "work_id": work_id,
+        "my_chapter": int(my_chapter),
+        "canon_ref_chapter": canon_ref_chapter,
+        "title": title,
+        "deltas_applied": applied.get("applied"),
+        "failed_chapters": applied.get("failed_chapters") or [],
+        "warnings": applied.get("warnings") or [],
+        "scenes_written": len(output["scenes"]),
+        "current_chapter": updated.get("current_chapter"),
+        "fork_at_chapter": updated.get("fork_at_chapter"),
     }
 
 
@@ -738,6 +905,7 @@ def intent_catalog() -> list[dict]:
         {"intent": "lore_check", "targets": "可选", "query_text": "关键词",
          "returns": "rule/map 条目 + 原文证据"},
     ]
+
 
 
 

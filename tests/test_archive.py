@@ -2798,3 +2798,106 @@ def test_writing_fanfic_horizon_locks_at_divergence(tmp_path) -> None:
     world = {item["slot"] for item in horizon["world_state_at_divergence"]["characters"]}
     assert world == set()
     db.close()
+
+
+def test_works_meta_catalog_and_reference_protection(tmp_path) -> None:
+    from fxi_novel.knowledge import writing
+
+    db = _db(tmp_path)
+    with db.transaction() as connection:
+        connection.execute(
+            "INSERT INTO knowledge_project(id, title, space, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            ("canon", "原著", "writing", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+        )
+        connection.execute(
+            "INSERT INTO knowledge_project(id, title, space, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            ("mine", "我的同人", "writing", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+        )
+    # 已有 canonical 内容的作品在回填时默认视为拆书母库
+    archive_extraction.apply_unified_output(db, "canon", 1, {
+        "scenes": [], "new_aliases": [],
+        "deltas": [{"ns": "rule", "sub": "世界", "key": "魂环年限",
+                    "val": "百年魂环最高千年", "ev": "e"}],
+    }, text="t")
+    archive.ensure_works_meta(db, default_kind=archive.WORK_KIND_REFERENCE)
+    canon_meta = archive.get_works_meta(db, "canon")
+    assert canon_meta["work_type"] == archive.WORK_KIND_REFERENCE
+    mine = archive.upsert_works_meta(
+        db, "mine", title="我的同人", work_type=archive.WORK_KIND_AUTHOR,
+        mode="fanfic", parent_work_id="canon", fork_at_chapter=3,
+        protagonist="林玄",
+    )
+    assert mine["fork_at_chapter"] == 3
+    catalog = archive.list_works_meta(db)
+    kinds = {item["work_id"]: item["work_type"] for item in catalog}
+    assert kinds["canon"] == archive.WORK_KIND_REFERENCE
+    assert kinds["mine"] == archive.WORK_KIND_AUTHOR
+    # 向拆书母库写章节必须被拒绝
+    with pytest.raises(ValueError):
+        writing.commit_chapter(
+            db, "canon", my_chapter=1, title="入侵", prose="正文",
+        )
+    db.close()
+
+
+def test_layered_rows_prefer_author_overlay(tmp_path) -> None:
+    db = _db(tmp_path)
+    with db.transaction() as connection:
+        for work_id, title in (("canon", "原著"), ("mine", "同人")):
+            connection.execute(
+                "INSERT INTO knowledge_project(id, title, space, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (work_id, title, "writing", "2026-01-01T00:00:00", "2026-01-01T00:00:00"),
+            )
+    archive_extraction.apply_unified_output(db, "canon", 2, {
+        "scenes": [], "new_aliases": [],
+        "deltas": [{"ns": "ability", "sub": "唐三", "key": "玄天功", "op": "set",
+                    "val": "原著：第一重瓶颈", "ev": "e"}],
+    }, text="t")
+    archive_extraction.apply_unified_output(db, "canon", 40, {
+        "scenes": [], "new_aliases": [],
+        "deltas": [{"ns": "ability", "sub": "唐三", "key": "玄天功", "op": "set",
+                    "val": "原著第四十章：已到第五重，分叉之后不可见", "ev": "e"}],
+    }, text="t")
+    archive.upsert_works_meta(
+        db, "canon", title="原著", work_type=archive.WORK_KIND_REFERENCE,
+    )
+    archive.upsert_works_meta(
+        db, "mine", title="同人", work_type=archive.WORK_KIND_AUTHOR,
+        mode="fanfic", parent_work_id="canon", fork_at_chapter=2,
+    )
+    archive_extraction.apply_unified_output(db, "mine", 1, {
+        "scenes": [], "new_aliases": [],
+        "deltas": [
+            {"ns": "ability", "sub": "唐三", "key": "玄天功", "op": "set",
+             "val": "同人：主角替唐三打通第一重", "ev": "e"},
+            {"ns": "ability", "sub": "林玄", "key": "破妄洞悉之瞳", "op": "set",
+             "val": "看破武魂本质", "ev": "e"},
+        ],
+    }, text="t")
+    rows = {
+        row["entry_key"]: row
+        for row in archive.layered_canonical_rows(db, "mine", 3)
+    }
+    assert rows["ability:唐三:玄天功"]["payload"]["value"] == "同人：主角替唐三打通第一重"
+    assert rows["ability:唐三:玄天功"]["layer_source"] == "author_overlay"
+    assert "ability:林玄:破妄洞悉之瞳" in rows
+    # 原著分叉之后的记录绝不出现
+    assert "原著第四十章" not in json.dumps(rows["ability:唐三:玄天功"]["payload"], ensure_ascii=False)
+    # 母库本身没有被同人改写：技能核心仍是原著文本，后章只进母库自己的实战记录
+    canon_rows = {
+        row["entry_key"]: row
+        for row in archive.overlay_canonical_rows(db, "canon", 41)
+    }
+    canon_payload = canon_rows["ability:唐三:玄天功"]["payload"]
+    assert canon_payload["value"] == "原著：第一重瓶颈"
+    assert any(
+        "原著第四十章" in str(item.get("val"))
+        for item in (canon_payload.get("applications") or [])
+    )
+    assert "同人" not in json.dumps(canon_payload, ensure_ascii=False)
+    db.close()
+
+

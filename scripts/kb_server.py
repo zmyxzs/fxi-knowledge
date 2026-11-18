@@ -873,6 +873,126 @@ class KnowledgeServer:
             for row in self.knowledge.list_projects(space=self.space)
         ]
 
+    def works_catalog(self) -> dict:
+        """Two shelves: the author's own serial work vs reference canons."""
+        archive.ensure_works_meta(self.db)
+        my_works, reference_works = [], []
+        for meta in archive.list_works_meta(self.db):
+            settings = list(meta.get("settings") or [])
+            item = {
+                "work_id": meta["work_id"],
+                "title": meta.get("title") or "",
+                "work_type": meta.get("work_type"),
+                "mode": meta.get("mode"),
+                "parent_work_id": meta.get("parent_work_id"),
+                "fork_at_chapter": meta.get("fork_at_chapter"),
+                "current_chapter": meta.get("current_chapter"),
+                "protagonist": meta.get("protagonist"),
+                "settings": settings,
+                "settings_count": len(settings),
+                "canonical_count": archive.work_canonical_count(
+                    self.db, meta["work_id"],
+                ),
+            }
+            if meta.get("work_type") == archive.WORK_KIND_AUTHOR:
+                my_works.append(item)
+            else:
+                reference_works.append(item)
+        return {
+            "my_works": my_works,
+            "reference_works": reference_works,
+            "total": len(my_works) + len(reference_works),
+        }
+
+    def create_or_bind(self, body: dict) -> dict:
+        """Create an author work, optionally welding it to a reference canon."""
+        title = str(body.get("title") or "").strip()
+        if not title:
+            raise ValueError("title is required")
+        mode = str(body.get("mode") or "original").strip().lower()
+        parent_query = str(body.get("parent_work") or "").strip()
+        anchor_query = str(body.get("start_anchor_query") or "").strip()
+        protagonist = str(body.get("protagonist") or "").strip() or None
+
+        existing = next(
+            (row for row in self.works() if row["title"] == title), None,
+        )
+        if existing is None:
+            existing = self.create_work(title, str(body.get("description") or ""))
+            created = True
+        else:
+            created = False
+
+        anchor = None
+        parent_id = None
+        fork_chapter = int(body.get("fork_at_chapter") or 0)
+        if parent_query:
+            parent_row = self.resolve_work(parent_query)
+            parent_id = parent_row["id"]
+            archive.upsert_works_meta(
+                self.db, parent_id, title=parent_row["title"],
+                work_type=archive.WORK_KIND_REFERENCE, mode="original",
+            )
+            if anchor_query:
+                anchor = writing.locate_anchor(self.db, parent_id, anchor_query)
+                if anchor.get("fork_at_chapter"):
+                    fork_chapter = int(anchor["fork_at_chapter"])
+
+        meta = archive.upsert_works_meta(
+            self.db, existing["id"], title=title,
+            work_type=archive.WORK_KIND_AUTHOR,
+            mode="fanfic" if (parent_id or mode == "fanfic") else "original",
+            parent_work_id=parent_id, fork_at_chapter=fork_chapter,
+            current_chapter=int(body.get("current_chapter") or 1),
+            protagonist=protagonist,
+        )
+        if parent_id:
+            # Keep the legacy profile in sync so every other endpoint
+            # (context, fanfic_pack, deconstruct) inherits the same fork.
+            archive.set_work_profile(
+                self.db, existing["id"], parent_work_id=parent_id,
+                divergence_chapter=fork_chapter,
+            )
+        deltas = body.get("initial_deltas") or []
+        applied = None
+        if isinstance(deltas, list) and deltas:
+            payload = {"deltas": deltas, "scenes": [], "new_aliases": []}
+            applied = archive_extraction.apply_unified_output(
+                self.db, existing["id"], 1, payload,
+                text=str(body.get("description") or ""),
+                prompt_name="works-create-or-bind", prompt_version="1",
+                model="author",
+            )
+            settings = list(meta.get("settings") or [])
+            settings.extend(deltas)
+            meta = archive.upsert_works_meta(
+                self.db, existing["id"], settings=settings,
+            )
+        return {
+            "work_id": existing["id"],
+            "title": title,
+            "created": created,
+            "works_meta": meta,
+            "parent_work_id": parent_id,
+            "fork_at_chapter": meta.get("fork_at_chapter"),
+            "anchor": anchor,
+            "initial_deltas_applied": (applied or {}).get("applied", 0),
+        }
+
+    def writing_commit_chapter(
+        self, work: str | None, *, my_chapter: int, title: str, prose: str,
+        deltas: list[dict] | None = None, scenes: list[dict] | None = None,
+        canon_ref_chapter: int | None = None,
+        advance_fork_chapter: bool = False,
+    ) -> dict:
+        row = self.resolve_work(work)
+        result = writing.commit_chapter(
+            self.db, row["id"], my_chapter=my_chapter, title=title, prose=prose,
+            deltas=deltas, scenes=scenes, canon_ref_chapter=canon_ref_chapter,
+            advance_fork_chapter=advance_fork_chapter,
+        )
+        return {**result, "work": row["title"]}
+
     def work_types(self) -> dict:
         return {"work_types": archive.list_work_types(self.db)}
 
@@ -3530,6 +3650,9 @@ def handler_for(server: KnowledgeServer):
                 if parsed.path == "/api/works":
                     self._json({"works": server.works()})
                     return
+                if parsed.path == "/api/works/catalog":
+                    self._json(server.works_catalog())
+                    return
                 if parsed.path == "/api/work_types":
                     self._json(server.work_types())
                     return
@@ -3818,6 +3941,23 @@ def handler_for(server: KnowledgeServer):
                         str(body.get("title") or ""),
                         str(body.get("description") or ""),
                     ), 201)
+                    return
+                if method == "POST" and parts == ["api", "works", "create_or_bind"]:
+                    self._json(server.create_or_bind(body), 201)
+                    return
+                if method == "POST" and parts == ["api", "writing", "commit_chapter"]:
+                    chapter = body.get("my_chapter")
+                    ref = body.get("canon_ref_chapter")
+                    self._json(server.writing_commit_chapter(
+                        body.get("work"),
+                        my_chapter=int(chapter) if chapter is not None else 1,
+                        title=str(body.get("title") or ""),
+                        prose=str(body.get("prose") or ""),
+                        deltas=body.get("deltas") or [],
+                        scenes=body.get("scenes") or [],
+                        canon_ref_chapter=int(ref) if ref is not None else None,
+                        advance_fork_chapter=bool(body.get("advance_fork_chapter")),
+                    ))
                     return
                 if method == "POST" and parts == ["api", "work_types"]:
                     self._json(server.register_work_type(body), 201)

@@ -46,6 +46,21 @@ CREATE TABLE IF NOT EXISTS kb_work_type (
     description TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+-- Reference canons (someone else's book, read-only) and the author's own
+-- serial work (writable, layered on top of a reference canon).
+CREATE TABLE IF NOT EXISTS kb_works_meta (
+    work_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    work_type TEXT NOT NULL DEFAULT 'author_work',
+    mode TEXT NOT NULL DEFAULT 'original',
+    parent_work_id TEXT,
+    fork_at_chapter INTEGER NOT NULL DEFAULT 0,
+    current_chapter INTEGER NOT NULL DEFAULT 1,
+    protagonist TEXT,
+    settings_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kb_source_meta (
     source_id TEXT PRIMARY KEY,
     work_id TEXT NOT NULL,
@@ -446,6 +461,181 @@ def set_work_profile(
             ),
         )
     return get_work_profile(db, work_id)
+
+
+WORK_KIND_REFERENCE = "reference_canon"
+WORK_KIND_AUTHOR = "author_work"
+WORK_MODES = {"fanfic", "original"}
+WORK_KINDS = {WORK_KIND_REFERENCE, WORK_KIND_AUTHOR}
+WORKS_META_FIELDS = (
+    "title", "work_type", "mode", "parent_work_id", "fork_at_chapter",
+    "current_chapter", "protagonist", "settings",
+)
+
+
+def get_works_meta(db: Any, work_id: str) -> dict | None:
+    with db.connection() as connection:
+        row = connection.execute(
+            "SELECT * FROM kb_works_meta WHERE work_id=?", (work_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    meta = dict(row)
+    meta["settings"] = json.loads(meta.pop("settings_json", "[]") or "[]")
+    return meta
+
+
+def upsert_works_meta(db: Any, work_id: str, **fields: Any) -> dict:
+    """Create or patch one work's classification row."""
+    current = get_works_meta(db, work_id) or {}
+    work_type = str(fields.get("work_type") or current.get("work_type")
+                    or WORK_KIND_AUTHOR)
+    if work_type not in WORK_KINDS:
+        raise ValueError(f"work_type must be one of {sorted(WORK_KINDS)}")
+    mode = str(fields.get("mode") or current.get("mode") or "original")
+    if mode not in WORK_MODES:
+        raise ValueError(f"mode must be one of {sorted(WORK_MODES)}")
+    parent = fields.get("parent_work_id", current.get("parent_work_id"))
+    fork = int(fields.get("fork_at_chapter", current.get("fork_at_chapter") or 0) or 0)
+    chapter = int(
+        fields.get("current_chapter", current.get("current_chapter") or 1) or 1
+    )
+    settings = fields.get("settings", current.get("settings") or [])
+    now = _now()
+    with db.transaction() as connection:
+        connection.execute(
+            """
+            INSERT INTO kb_works_meta(
+                work_id, title, work_type, mode, parent_work_id,
+                fork_at_chapter, current_chapter, protagonist,
+                settings_json, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(work_id) DO UPDATE SET
+                title=excluded.title, work_type=excluded.work_type,
+                mode=excluded.mode, parent_work_id=excluded.parent_work_id,
+                fork_at_chapter=excluded.fork_at_chapter,
+                current_chapter=excluded.current_chapter,
+                protagonist=excluded.protagonist,
+                settings_json=excluded.settings_json,
+                updated_at=excluded.updated_at
+            """,
+            (
+                work_id,
+                str(fields.get("title") or current.get("title") or ""),
+                work_type, mode, parent or None, fork, chapter,
+                fields.get("protagonist", current.get("protagonist")) or None,
+                json.dumps(list(settings), ensure_ascii=False), now, now,
+            ),
+        )
+    return get_works_meta(db, work_id) or {}
+
+
+def list_works_meta(db: Any) -> list[dict]:
+    with db.connection() as connection:
+        rows = connection.execute(
+            "SELECT * FROM kb_works_meta ORDER BY work_type, title",
+        ).fetchall()
+    items = []
+    for row in rows:
+        meta = dict(row)
+        meta["settings"] = json.loads(meta.pop("settings_json", "[]") or "[]")
+        items.append(meta)
+    return items
+
+
+def ensure_works_meta(db: Any, *, default_kind: str = WORK_KIND_REFERENCE) -> int:
+    """Backfill a meta row for every project that has none yet."""
+    with db.connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT p.id, p.title FROM knowledge_project p
+            LEFT JOIN kb_works_meta m ON m.work_id = p.id
+            WHERE m.work_id IS NULL
+            """
+        ).fetchall()
+    created = 0
+    for row in rows:
+        has_content = False
+        with db.connection() as connection:
+            count = connection.execute(
+                """
+                SELECT COUNT(*) AS n FROM kb_story_record
+                WHERE work_id=? AND layer='canonical'
+                """,
+                (row["id"],),
+            ).fetchone()
+            has_content = int(count["n"] or 0) > 0
+        upsert_works_meta(
+            db, row["id"], title=row["title"],
+            work_type=default_kind if has_content else WORK_KIND_AUTHOR,
+            mode="original",
+        )
+        created += 1
+    return created
+
+
+def work_canonical_count(db: Any, work_id: str) -> int:
+    with db.connection() as connection:
+        row = connection.execute(
+            """
+            SELECT COUNT(*) AS n FROM kb_story_record
+            WHERE work_id=? AND layer='canonical' AND status='active'
+            """,
+            (work_id,),
+        ).fetchone()
+    return int(row["n"] or 0)
+
+
+def layered_canonical_rows(
+    db: Any, work_id: str, at_chapter: int | None = None,
+) -> list[dict]:
+    """Reference canon cut at the fork, with this work's own rows on top.
+
+    The two layers are merged by ``entry_key``: the author's row wins, so a
+    butterfly effect rewrites the parent's state without ever writing to the
+    parent's table.
+    """
+    meta = get_works_meta(db, work_id)
+    parent_key = str((meta or {}).get("parent_work_id") or "").strip()
+    if not meta or meta.get("work_type") != WORK_KIND_AUTHOR or not parent_key:
+        if meta and meta.get("work_type") == WORK_KIND_REFERENCE:
+            return _canonical_entries_from_changes(
+                db, work_id, at_chapter if at_chapter is not None else 10**9,
+            )
+        return overlay_canonical_rows(db, work_id, at_chapter)
+    parent = None
+    with db.connection() as connection:
+        row = connection.execute(
+            "SELECT id FROM knowledge_project WHERE id=? OR title=?",
+            (parent_key, parent_key),
+        ).fetchone()
+    if row is not None:
+        parent = str(row["id"])
+    fork = int(meta.get("fork_at_chapter") or 0)
+    base: list[dict] = []
+    if parent:
+        base = _canonical_entries_from_changes(db, parent, fork)
+        if not base:
+            base = list_story_records(
+                db, parent, layer="canonical", at_chapter=fork, status="active",
+            )
+    merged: dict[str, dict] = {row["entry_key"]: dict(row) for row in base}
+    chapter_cap = at_chapter if at_chapter is not None else 10**9
+    own = _canonical_entries_from_changes(db, work_id, chapter_cap)
+    if not own:
+        own = list_story_records(
+            db, work_id, layer="canonical", at_chapter=chapter_cap, status="active",
+        )
+    for row in own:
+        entry_key = str(row["entry_key"])
+        if not entry_key.startswith(("char:", "ability:", "asset:", "rel:",
+                                     "cog:", "thread:", "rule:", "map:")):
+            continue
+        merged[entry_key] = dict(row)
+        merged[entry_key]["layer_source"] = "author_overlay"
+    for entry_key, row in merged.items():
+        row.setdefault("layer_source", "reference_canon")
+    return list(merged.values())
 
 
 def get_work_profile(db: Any, work_id: str) -> dict:
