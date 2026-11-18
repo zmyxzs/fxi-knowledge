@@ -2337,6 +2337,34 @@ def parse_storyline_network_output(text: str) -> dict:
     return data
 
 
+def renumber_storyline_sections(network: str) -> str:
+    """Put the required ordinal back on section headings.
+
+    Models sometimes emit "## 拆解定位" or "# 三 分线说明书"; the content is fine
+    but the validator needs "一、拆解定位". Numbering is restored deterministically
+    from the fixed section order instead of paying for another generation.
+    """
+    text = str(network or "")
+    for index, section in enumerate(STORYLINE_SECTIONS, start=1):
+        ordinal, _, title = section.partition("、")
+        pattern = re.compile(
+            r"^(#{1,6})?\s*[" + ordinal[:1] + r"0-9]?\s*[、.,，]?\s*"
+            + re.escape(title) + r"\s*$",
+            re.MULTILINE,
+        )
+        replacement = f"## {section}"
+        if pattern.search(text):
+            text = pattern.sub(replacement, text)
+        elif title in text and section not in text:
+            # Heading present without a line of its own: rewrite in place.
+            text = re.sub(
+                r"(?<![\u4e00-\u9fa5])" + re.escape(title),
+                section, text, count=1,
+            )
+        del index
+    return text
+
+
 def validate_storyline_network(
     output: dict, previous_network: str = "",
 ) -> list[str]:
@@ -2372,6 +2400,12 @@ def apply_storyline_network(
 ) -> dict:
     from . import archive
 
+    # Restore the required "一、二、…" numbering before judging the output, so a
+    # model that drops the ordinal does not cost us a whole regeneration.
+    if output.get("network"):
+        output = {**output, "network": renumber_storyline_sections(
+            str(output["network"]),
+        )}
     issues = validate_storyline_network(output, previous_network)
     content = {
         **output,

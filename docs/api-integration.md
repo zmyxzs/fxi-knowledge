@@ -694,3 +694,25 @@ python scripts/replay_canonical.py --database … --work 斗罗大陆   # 重放
 ### 13.3 关于 LLM 语义层（未交付）
 
 该网关的四个模型（`cn:glm-5.3` / `cn:deepseek-v4.1-flash` / `cn:space-bunny` / `cn:deepseek-v4-pro`）在四种输出协议（JSON、管道行、编号整数对、Y/N 字母串）下均返回散文或复述输入，`kb_semantic_map` 的 LLM 层命中为 0。代码路径保留（`align_by_subject`），换到守约的模型即可启用。
+
+
+### 13.4 母库线网覆盖现状（《斗罗大陆》）
+
+```text
+批次: 20 份（batch:1-10 … batch:191-200），章节覆盖 ch1–200
+合计 237,483 字，单批 9,251–15,342 字
+全部 status=active、round=2、issues=[]，校验零告警
+```
+
+生成脚本：`scripts/build_storyline_batches.py --from-chapter 1 --to-chapter 200 --batch-size 10`（约 50 分钟 / 14 批，含缓存命中）。
+
+**校验修复**：模型偶尔会写 `## 拆解定位`（漏掉序号）或 `# 三 分线说明书`，导致九节校验全部报"缺少章节"并被存成 draft。`renumber_storyline_sections()` 会在校验前按固定节序补回 `一、二、…`，不再浪费一次生成（实测两批重跑后 issues 归零）。
+
+`/api/context` 实测（线网注入上限 3,000 字、总预算 8,000 字仍守住）：
+
+```text
+ch55 : total=7829  分热度档案=3931 | 上一章章节记忆=890  | 当前线网=3008
+ch120: total=7829  分热度档案=3876 | 上一章章节记忆=945  | 当前线网=3008
+ch200: total=7829  分热度档案=4131 | 上一章章节记忆=690  | 当前线网=3008
+ch260: total=7600  分热度档案=7010 | 上一章章节记忆=590  （线网过期＞40 章，不注入）
+```
