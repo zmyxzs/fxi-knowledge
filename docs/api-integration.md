@@ -267,10 +267,41 @@ curl -X POST http://127.0.0.1:8766/api/fanfic_commit \
 | `from_chapter` | int | 1 | 起始章 |
 | `to_chapter` | int | =from | 结束章 |
 | `mask_entities` | `0`/`1` | `1` | 是否脱敏 |
+| `include_network` | `0`/`1` | `0` | 是否附带线网（`storyline_network`） |
 
 ```bash
+# 轻量骨架（默认，毫秒级）
 curl "http://127.0.0.1:8766/api/deconstruct?work=%E6%96%97%E7%BD%97%E5%A4%A7%E9%99%86&from_chapter=1&to_chapter=5&mask_entities=1"
+
+# 附带线网（首次约 2–4 分钟；已有缓存则秒回）
+curl "http://127.0.0.1:8766/api/deconstruct?work=%E6%96%97%E7%BD%97%E5%A4%A7%E9%99%86&from_chapter=1&to_chapter=10&include_network=1&mask_entities=1"
 ```
+
+#### `include_network=1` 的语义
+
+1. 读 **V2 `chapter-unified` 章节记忆**（场景/认知/未决线索）构造线网输入，不依赖原始正文。
+2. 首轮生成后，用**后续 3 章**的事件与线程状态做**二轮纠偏**（`round=2`），产出不含章节号、只用事件名锚定。
+3. 生成结果写入 `kb_document(kind=storyline_network, scope_key=batch:{from}-{to})`；同区间再次请求直接读缓存（`cached=true`）。
+4. `mask_entities=1` 时线网正文与骨架同样执行代号脱敏，共享同一份 `mask_legend`。
+
+响应追加字段：
+
+```json
+{
+  "storyline_network": {
+    "available": true,
+    "scope_key": "batch:1-10",
+    "cached": false,
+    "round": 2,
+    "chars": 13574,
+    "issues": [],
+    "network": "一、拆解定位\n- 风格基调：…\n- 主驱动力：[人物A]携[势力1]记忆与武学根底…",
+    "mask_legend": {"唐三": "[主角]", "唐门": "[势力1]", "…": "…"}
+  }
+}
+```
+
+`include_network=0` 时该字段为 `null`。线网正文同样受 `/api/context` 的预算约束：只有当某批次线网覆盖到当前章附近（落后 ≤ 40 章）时才注入上下文，且最多 3000 字。
 
 响应：
 

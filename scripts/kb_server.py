@@ -257,6 +257,10 @@ CONTEXT_HOT_COG_LIMIT = 6
 CONTEXT_RULE_LIMIT = 25
 CONTEXT_PANEL_VERBOSE_LIMIT = 12
 CONTEXT_TOTAL_BUDGET = 8_000
+# The storyline prompt forbids chapter numbers; this strips any leak defensively.
+CONTEXT_NETWORK_MAX_STALE = 40
+CONTEXT_NETWORK_CHAR_CAP = 3_000
+STORYLINE_CHAPTER_LEAK = re.compile(r"第[零一二三四五六七八九十百千\d]+[章节回]|ch\s*\d+|[（(]\s*\d+\s*[)）]")
 CONTEXT_WARM_CHAR_BUDGET = 1_500
 
 
@@ -1762,14 +1766,55 @@ class KnowledgeServer:
             ))
 
         if funnel_report is not None:
-            # The funnel budget is only part of the prompt: the previous chapter
-            # summary is added on top, so trim the funnel until the *total* fits.
+            # Trimmed once more after every section is known (see below).
+            pass
+
+        storyline_doc = None
+        storyline_end = -1
+        for document in archive.list_documents(
+            self.db, row["id"], kind="storyline_network",
+        ):
+            if document.get("status") != "active":
+                continue
+            match = re.match(r"batch:(\d+)-(\d+)$", str(document.get("scope_key") or ""))
+            if match and int(match.group(2)) < chapter_index:
+                # A network that stops hundreds of chapters back describes a
+                # different era of the book; including it would both mislead the
+                # writer and blow the prompt budget.
+                if chapter_index - int(match.group(2)) > CONTEXT_NETWORK_MAX_STALE:
+                    continue
+                end = int(match.group(2))
+                if end > storyline_end:
+                    storyline_end = end
+                    storyline_doc = document
+        if storyline_doc:
+            network_text = str(storyline_doc.get("content_markdown") or "")
+            candidates.append((
+                "storyline_network", "当前线网", storyline_doc,
+                network_text[: CONTEXT_NETWORK_CHAR_CAP],
+            ))
+
+        try:
+            compiled = (
+                archive.compile_archive(
+                    self.db, row["id"], chapter_index, "", allow_future=True,
+                )["compiled_archive_markdown"]
+                if read_layer != "canonical" else ""
+            )
+        except ValueError:
+            compiled = ""
+        if compiled:
+            candidates.append(("compiled_archive", "编译档案", None, compiled))
+
+        if funnel_report is not None:
+            # The funnel is only one block of the prompt; the previous chapter
+            # summary, the storyline network and the compiled archive ride on
+            # top, so trim the funnel until the *assembled total* fits.
             other_chars = sum(
                 len(text) for name, _, _, text in candidates
                 if name != "canonical_funnel"
             )
-            # Leave slack for section headers so the assembled total stays capped.
-            allowed = max(3_000, CONTEXT_TOTAL_BUDGET - other_chars - 200)
+            allowed = max(2_500, CONTEXT_TOTAL_BUDGET - other_chars - 200)
             if funnel_report["chars"] > allowed:
                 funnel_report = ContextFunnel(
                     self.db, row["id"], chapter_index,
@@ -1786,37 +1831,6 @@ class KnowledgeServer:
                             None, funnel_report["markdown"],
                         )
                         break
-
-        storyline_doc = None
-        storyline_end = -1
-        for document in archive.list_documents(
-            self.db, row["id"], kind="storyline_network",
-        ):
-            if document.get("status") != "active":
-                continue
-            match = re.match(r"batch:(\d+)-(\d+)$", str(document.get("scope_key") or ""))
-            if match and int(match.group(2)) < chapter_index:
-                end = int(match.group(2))
-                if end > storyline_end:
-                    storyline_end = end
-                    storyline_doc = document
-        if storyline_doc:
-            candidates.append((
-                "storyline_network", "当前线网", storyline_doc,
-                str(storyline_doc.get("content_markdown") or ""),
-            ))
-
-        try:
-            compiled = (
-                archive.compile_archive(
-                    self.db, row["id"], chapter_index, "", allow_future=True,
-                )["compiled_archive_markdown"]
-                if read_layer != "canonical" else ""
-            )
-        except ValueError:
-            compiled = ""
-        if compiled:
-            candidates.append(("compiled_archive", "编译档案", None, compiled))
 
         sections = []
         remaining = max_chars
@@ -1867,9 +1881,155 @@ class KnowledgeServer:
         report["work"] = row["title"]
         return report
 
+    def _chapter_memory_digest(self, work_id: str, chapter_index: int) -> str:
+        """Turn one V2 chapter memory document into storyline-ready text.
+
+        The legacy storyline prompt expects chapter prose; V2 only has the
+        extracted memory, so the digest restates scenes, cognition and open
+        threads in plain narrative order.
+        """
+        document = archive.get_document(
+            self.db, work_id, "chapter_memory", f"chapter:{chapter_index}",
+            status="active",
+        )
+        if not document:
+            return ""
+        content = document.get("content") or {}
+        if not isinstance(content, dict):
+            return ""
+        lines: list[str] = []
+        for scene in content.get("scenes") or []:
+            parts = [
+                f"事件：{scene.get('name') or ''}",
+                f"起因：{scene.get('trigger') or scene.get('cause') or ''}",
+                f"过程：{scene.get('narrative') or ''}",
+                f"结果：{scene.get('outcome') or ''}",
+            ]
+            if scene.get("tag"):
+                parts.append(f"功能：{scene['tag']}")
+            lines.append("；".join(part for part in parts if part.split("：", 1)[-1]))
+        for thread in content.get("unresolved") or []:
+            lines.append(
+                f"线索：{thread.get('thread') or ''}"
+                f"（{thread.get('transition') or ''}）"
+                f"{thread.get('next_condition') or ''}"
+            )
+        for cognition in content.get("cognition") or []:
+            lines.append(
+                f"认知：{cognition.get('holder') or ''}"
+                f"{cognition.get('content') or ''}"
+            )
+        return "\n".join(line for line in lines if line.strip())
+
+    def storyline_network_for_range(
+        self, work: str | None, from_chapter: int, to_chapter: int,
+        *, mask: bool = False, lookahead: int = 3,
+    ) -> dict:
+        """Read the cached storyline network for a batch, generating it on demand.
+
+        Round one builds the network from chapter memories in range; round two
+        feeds the following chapters' events and thread states back in as
+        evidence, which is how the network gets corrected against what the book
+        later confirms. The produced text never contains chapter numbers.
+        """
+        row = self.resolve_work(work)
+        work_id = row["id"]
+        scope_key = f"batch:{from_chapter}-{to_chapter}"
+        document = archive.get_document(
+            self.db, work_id, "storyline_network", scope_key,
+        )
+        cached = document is not None
+        issues: list[str] = []
+        round_number = 1
+        if not cached:
+            chapters = []
+            for index in range(from_chapter, to_chapter + 1):
+                digest = self._chapter_memory_digest(work_id, index)
+                if digest:
+                    chapters.append({"chapter_index": index, "text": digest})
+            if not chapters:
+                return {
+                    "available": False,
+                    "reason": "该区间没有已解析的章节记忆，无法生成线网",
+                    "scope_key": scope_key,
+                }
+            if not (self.llm_base_url and self.llm_api_key and self.llm_model):
+                return {
+                    "available": False,
+                    "reason": "LLM 未配置，无法按需生成线网",
+                    "scope_key": scope_key,
+                }
+            output = asyncio.run(
+                archive_extraction.extract_storyline_network_with_openai(
+                    chapters,
+                    work_title=row["title"],
+                    base_url=self.llm_base_url,
+                    api_key=self.llm_api_key,
+                    model=self.llm_model,
+                )
+            )
+            evidence = []
+            for index in range(to_chapter + 1, to_chapter + 1 + lookahead):
+                digest = self._chapter_memory_digest(work_id, index)
+                if digest:
+                    evidence.append({"chapter_index": index, "text": digest})
+            if evidence:
+                try:
+                    output = asyncio.run(
+                        archive_extraction.extract_storyline_network_with_openai(
+                            [],
+                            base_network=str(output.get("network") or ""),
+                            evidence_chapters=evidence,
+                            work_title=row["title"],
+                            base_url=self.llm_base_url,
+                            api_key=self.llm_api_key,
+                            model=self.llm_model,
+                        )
+                    )
+                    round_number = 2
+                except Exception as exc:  # noqa: BLE001 - keep round one
+                    issues.append(f"二轮纠偏失败，保留首轮结果：{type(exc).__name__}")
+            applied = archive_extraction.apply_storyline_network(
+                self.db, work_id, output,
+                scope_key=scope_key,
+                source_chapters=[item["chapter_index"] for item in chapters],
+                round_number=round_number,
+                model=self.llm_model,
+            )
+            issues.extend(applied.get("issues") or [])
+            document = applied.get("document") or archive.get_document(
+                self.db, work_id, "storyline_network", scope_key,
+            )
+        network = ""
+        if document:
+            network = str(
+                (document.get("content") or {}).get("network")
+                or document.get("content_markdown") or ""
+            )
+            round_number = int(
+                (document.get("content") or {}).get("round") or round_number
+            )
+        # Defensive: the prompt forbids chapter numbers, but strip any leak.
+        network = STORYLINE_CHAPTER_LEAK.sub("", network)
+        legend: dict[str, str] = {}
+        if mask and network:
+            masker = EntityMasker(self.db, work_id)
+            network = masker.mask(network)
+            legend = masker.legend()
+        return {
+            "available": bool(network.strip()),
+            "scope_key": scope_key,
+            "cached": cached,
+            "round": round_number,
+            "chars": len(network),
+            "issues": issues,
+            "network": network,
+            "mask_legend": legend,
+        }
+
     def deconstruct(
         self, work: str | None, *, from_chapter: int, to_chapter: int,
-        mask_entities: bool = True,
+        mask_entities: bool = True, include_network: bool = False,
     ) -> dict:
         """Strip the book down to beat skeletons, optionally de-identified."""
         row = self.resolve_work(work)
@@ -1914,6 +2074,13 @@ class KnowledgeServer:
             "mask_entities": mask_entities,
             "chapters": ordered,
             "mask_legend": masquerade.legend() if masquerade else {},
+            "storyline_network": (
+                self.storyline_network_for_range(
+                    row["title"], from_chapter, to_chapter,
+                    mask=mask_entities,
+                )
+                if include_network else None
+            ),
         }
 
     def _beat(self, scene: dict, masquerade: "EntityMasker | None") -> dict:
@@ -3468,11 +3635,13 @@ def handler_for(server: KnowledgeServer):
                     start = params.get("from_chapter")
                     end = params.get("to_chapter")
                     mask = (params.get("mask_entities") or "1").strip() not in {"0", "false", "False"}
+                    network = (params.get("include_network") or "0").strip() not in {"0", "false", "False"}
                     self._json(server.deconstruct(
                         params.get("work"),
                         from_chapter=int(start) if start else 1,
                         to_chapter=int(end) if end else int(start or 1),
                         mask_entities=mask,
+                        include_network=network,
                     ))
                     return
                 if parsed.path == "/api/context":
@@ -3715,6 +3884,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
 
 
 
