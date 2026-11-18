@@ -656,3 +656,41 @@ curl -X POST http://127.0.0.1:8766/api/writing/commit_chapter \
 ### 12.5 先知截胡雷达的截胡过滤
 
 传入 `fanfic_work` 后，母库未来机缘中**已被本书获取或原创**的同名 `asset/ability` 会被移出 `interceptable_opportunities`，并列入 `already_intercepted`。实测：作者提前拿到「唐门武学」后，清单 12 → 11，`already_intercepted: ["唐门武学"]`。
+
+
+---
+
+## 13. 增强件：线网批次与语义映射表
+
+### 13.1 线网批次（`storyline_network`）
+
+按批次生成、写入 `kb_document(kind=storyline_network, scope_key=batch:A-B)`，命中即缓存：
+
+```bash
+python scripts/build_storyline_batches.py \
+  --database data/kb/fxi_kb_prod.sqlite3 --work 斗罗大陆 \
+  --from-chapter 1 --to-chapter 60 --batch-size 10 \
+  --report .tmpbench/storyline_report.json
+```
+
+母库现状（《斗罗大陆》）：**batch 1-10 / 11-20 / 21-30 / 31-40 / 41-50 / 51-60 共 6 份**，合计 67,785 字，全部 `round=2`、`issues=[]`，耗时 1,062 秒（约 3 分钟/批）。`/api/context` 只在某批次落后 ≤40 章且总量≤3,000 字时注入，因此 ch1–100 区间的上下文里会带"当前线网"节。
+
+### 13.2 语义映射表（`kb_semantic_map`）
+
+```bash
+# 结构层（0 token）：同义/父子/跨槽位关联的确定性推断
+python scripts/replay_canonical.py --database … --work 斗罗大陆   # 重放时自动读表
+```
+
+- 表结构：`(work_id, src_ns, sub, src_key, op_type)` 唯一，`op_type ∈ alias / sub_item / re_route / related_keys`
+- 结构层规则：
+  - `related_keys`：A 的正文提到另一实体的 key（跨 ns）→ 单向挂接
+  - `sub_item`：**仅当提及出现在枚举句式**（`含X等…` / `包括X` / `另有X`，且必须有顿号或「等」）才挂子项，普通叙述提及不挂——否则会出现「观音泪 → 玄天功」这类把核心功法错挂成子招的问题
+  - `alias`：同角色同 ns 下名字 Dice ≥0.75 且描述互相包含，保留更长的写法（自映射自动丢弃）
+  - `re_route`：旧格式无命名空间时按谓词词根桥接
+- 母库现状：**345 条 related_keys 映射**；canonical 中 477 行带 `related_keys`、17 行带 `sub_items`
+- `run_alignment(force=True)` 会先清空该作品的旧映射再重建，避免历史脏映射（如错挂的 `sub_item`）永久滞留
+
+### 13.3 关于 LLM 语义层（未交付）
+
+该网关的四个模型（`cn:glm-5.3` / `cn:deepseek-v4.1-flash` / `cn:space-bunny` / `cn:deepseek-v4-pro`）在四种输出协议（JSON、管道行、编号整数对、Y/N 字母串）下均返回散文或复述输入，`kb_semantic_map` 的 LLM 层命中为 0。代码路径保留（`align_by_subject`），换到守约的模型即可启用。

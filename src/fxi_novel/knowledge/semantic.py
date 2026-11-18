@@ -477,17 +477,43 @@ def structural_alignment(candidates: list[dict]) -> list[dict]:
             item["src_key"], (item["src_ns"], item["sub"], item["src_key"]),
         )
     entries: list[dict] = []
-    for (ns, _subject), items in by_subject.items():
+    for (ns, _subject_name), items in by_subject.items():
+        _subject = _subject_name
         if ns not in {"ability", "asset"}:
             # Only skills and items have parent/child structure; a rule or a
             # place must never be absorbed into another row.
             continue
         keys = {item["src_key"] for item in items}
+        values = {item["src_key"]: str(item.get("sample_val") or "") for item in items}
+        ordered = sorted(keys)
+        for left_index, left in enumerate(ordered):
+            for right in ordered[left_index + 1:]:
+                if len(left) < 2 or len(right) < 2:
+                    continue
+                # Two spellings of one thing: near-identical names whose
+                # descriptions also overlap. Keep the longer name.
+                similarity = archive._dice_similarity(left, right)
+                shared = (
+                    left in values.get(right, "")
+                    or right in values.get(left, "")
+                )
+                if similarity >= 0.75 and shared:
+                    target = right if len(right) >= len(left) else left
+                    if target == left:
+                        continue  # same spelling: nothing to merge
+                    entries.append({
+                        "src_ns": ns, "sub": _subject,
+                        "src_key": left, "op_type": "alias", "dst_key": target,
+                    })
         for item in items:
             text = str(item.get("sample_val") or "")
+            enumerated = set(archive.extract_sub_item_names(text))
+            # Only an enumeration ("含甩手箭等入门手法") makes a child; a plain
+            # prose mention ("运功需玄天功") must not nest a sibling skill.
             mentioned = [
                 other for other in keys
-                if other != item["src_key"] and len(other) >= 2 and other in text
+                if other != item["src_key"] and len(other) >= 2
+                and other in text and other in enumerated
             ]
             for other in mentioned:
                 entries.append({
@@ -555,6 +581,13 @@ def run_alignment(
             "prompt_tokens": 0,
             "completion_tokens": 0,
         }
+    if force:
+        # A forced rebuild must not keep old rows: a stale sub_item would go on
+        # nesting a skill under the wrong parent forever.
+        with db.transaction() as connection:
+            connection.execute(
+                "DELETE FROM kb_semantic_map WHERE work_id=?", (work_id,),
+            )
     written = archive.put_semantic_map(
         db, work_id, deterministic_entries(candidates), source="rule",
     )
@@ -593,6 +626,9 @@ def run_alignment(
         "skipped_groups": aligned.get("skipped_groups", 0),
     })
     return report
+
+
+
 
 
 
