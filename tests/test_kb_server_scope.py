@@ -139,8 +139,16 @@ def test_entity_returns_canonical_entries(tmp_path) -> None:
     })
     result = server.entity("唐三", "作品")
     assert result["archive"] is False
-    assert result["total"] == 1
+    # 该角色没有任何 status 记录时，接口补一条默认的“状态完好”
+    assert result["total"] == 2
     assert result["canonical"][0]["entry_key"] == "唐三:境界"
+    default_status = [
+        item for item in result["canonical"]
+        if item["payload"].get("predicate") == "status"
+    ]
+    assert default_status
+    assert default_status[0]["payload"]["value"] == "状态完好"
+    assert default_status[0]["payload"]["default"] is True
 
 
 def test_story_filters_by_subject_and_module(tmp_path) -> None:
@@ -619,3 +627,4 @@ def test_chapter_memory_keeps_batch_when_one_chapter_fails(tmp_path, monkeypatch
     assert server.documents(
         "作品", "chapter_memory", "chapter:2", None,
     )["document"] is None
+

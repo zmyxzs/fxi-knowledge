@@ -109,6 +109,20 @@ CREATE TABLE IF NOT EXISTS kb_archive_change (
 );
 CREATE INDEX IF NOT EXISTS ix_kb_archive_change_work_chapter
 ON kb_archive_change(work_id, chapter_index);
+CREATE TABLE IF NOT EXISTS kb_semantic_map (
+    work_id TEXT NOT NULL,
+    src_ns TEXT NOT NULL,
+    sub TEXT NOT NULL,
+    src_key TEXT NOT NULL,
+    op_type TEXT NOT NULL,
+    dst_ns TEXT,
+    dst_key TEXT,
+    parent_key TEXT,
+    related_keys_json TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL DEFAULT 'llm',
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (work_id, src_ns, sub, src_key, op_type)
+);
 CREATE TABLE IF NOT EXISTS kb_document (
     id TEXT PRIMARY KEY,
     work_id TEXT NOT NULL,
@@ -1420,7 +1434,10 @@ def apply_archive_changes(
                 """,
                 (
                     uuid.uuid4().hex, work_id, chapter_index, entry_key, op,
-                    module or None, info_type,
+                    module or None,
+                    # Mark replayed writes so a second replay does not replay
+                    # its own output on top of the original parse.
+                    f"{info_type}|replay" if origin == "replay" else info_type,
                     json.dumps(before, ensure_ascii=False) if before is not None else None,
                     json.dumps(after, ensure_ascii=False) if after is not None else None,
                     evidence, _now(),
@@ -1585,9 +1602,10 @@ TRANSIENT_STATUS_WORDS = {
     "愤怒", "疑惑", "清醒", "内力消耗", "魂力消耗", "虚弱", "喘气",
     "惊喜", "惊讶", "紧张", "兴奋", "发呆", "沉默", "尴尬",
 }
+# Markers that make a status worth keeping (injury, ailment, binding).
 PERSISTENT_STATUS_MARKERS = (
     "伤", "毒", "残", "断", "疤", "病", "盲", "瘫", "封印", "诅咒",
-    "魂骨", "失去", "废", "痊愈", "恢复", "苏醒", "昏迷", "失明", "断臂",
+    "魂骨", "失去", "废", "昏迷", "失明", "断臂", "咬", "血", "痛",
 )
 
 
@@ -1609,6 +1627,40 @@ def _is_transient_status(value: str) -> bool:
         return False
     # Short labels with no persistence marker ("脱力", "疲惫") are transient.
     return len(text) <= 4
+
+
+# "体力与状态完好" / "已恢复正常" / "身体无碍" all mean the same thing.
+STATUS_HEALTHY_HINTS = ("完好", "恢复", "无碍", "无恙", "如常", "无伤")
+STATUS_HEALTHY = "状态完好"
+# Battle choreography inside a status string is a scene beat, not a state.
+STATUS_ACTION_VERBS = ("踢", "击", "斩", "杀", "轰", "喷", "扔", "砸", "抽", "打飞")
+
+
+def normalize_status(value: str) -> str:
+    """Collapse health statements to 状态完好 and strip single-fight actions.
+
+    "战斗状态凌厉，未催内力即一脚踢昏凌风，体力与状态完好" becomes 状态完好: the
+    choreography clause is dropped and the health statement is generic. Injury
+    or poison markers win over the healthy hints, so "右腿被咬穿，状态完好" keeps
+    the wound.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    has_wound = any(marker in text for marker in PERSISTENT_STATUS_MARKERS)
+    if not has_wound and any(hint in text for hint in STATUS_HEALTHY_HINTS):
+        return STATUS_HEALTHY
+    clauses = [
+        clause.strip()
+        for clause in re.split(r"[，,；;]", text)
+        if clause.strip()
+    ]
+    kept = [
+        clause for clause in clauses
+        if not any(verb in clause for verb in STATUS_ACTION_VERBS)
+    ]
+    kept_text = "，".join(kept).strip()
+    return kept_text or STATUS_HEALTHY
 
 
 def _is_noise_identity(value: str) -> bool:
@@ -1635,6 +1687,43 @@ def _strip_trailing_parenthetical(value: str) -> str:
         if stripped == text or not stripped:
             return text
         text = stripped
+
+
+# "含甩手箭等入门手法" / "包括袖箭、机括" — generic Chinese enumeration markers.
+ENUMERATION_TRIGGERS = ("含", "包括", "另有", "分为")
+ENUMERATION_TAIL = ("等", "之类", "等等", "入门手法", "手法", "招式", "技能")
+SUB_ITEM_MAX_ITEMS = 4
+SUB_ITEM_MIN_LEN = 2
+SUB_ITEM_MAX_LEN = 8
+
+
+def extract_sub_item_names(value: str) -> list[str]:
+    """Harvest child names from an enumeration inside a parent's description.
+
+    Purely structural: it keys off Chinese enumeration markers, so it works for
+    any book. Tokens that are too long to be a name are dropped.
+    """
+    text = str(value or "")
+    names: list[str] = []
+    for trigger in ENUMERATION_TRIGGERS:
+        for match in re.finditer(re.escape(trigger) + r"([^，。；;：:]{2,40})", text):
+            chunk = match.group(1)
+            # Only a real list counts: a separator or 等 has to be present,
+            # otherwise "含之可穿毒阵" would be harvested as a child name.
+            has_list = bool(re.search(r"[、和与]", chunk)) or "等" in chunk
+            if not has_list and trigger not in ("另有", "包括"):
+                continue
+            for token in re.split(r"[、，,和与／/]", chunk):
+                token = token.strip()
+                for tail in ENUMERATION_TAIL:
+                    token = token.split(tail)[0].strip()
+                if not token or token[0] in "之的可适能以为如其则":
+                    continue
+                if any(verb in token for verb in ("可", "需", "能", "为", "是", "使", "令")):
+                    continue
+                if SUB_ITEM_MIN_LEN <= len(token) <= SUB_ITEM_MAX_LEN and token not in names:
+                    names.append(token)
+    return names[:SUB_ITEM_MAX_ITEMS]
 
 
 def _same_identity_member(left: str, right: str) -> bool:
@@ -1735,6 +1824,307 @@ def _split_members(value: str) -> list[str]:
     return [part for part in parts if part]
 
 
+def put_semantic_map(
+    db: Any, work_id: str, entries: list[dict], *, source: str = "llm",
+) -> int:
+    """Persist per-book semantic alignment results for replay-time lookup."""
+    written = 0
+    with db.transaction() as connection:
+        for entry in entries:
+            src_ns = str(entry.get("src_ns") or "").strip()
+            src_key = str(entry.get("src_key") or "").strip()
+            op_type = str(entry.get("op_type") or "").strip()
+            if not (src_ns and src_key and op_type):
+                continue
+            connection.execute(
+                """
+                INSERT INTO kb_semantic_map(
+                    work_id, src_ns, sub, src_key, op_type, dst_ns, dst_key,
+                    parent_key, related_keys_json, source, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(work_id, src_ns, sub, src_key, op_type) DO UPDATE SET
+                    dst_ns=excluded.dst_ns, dst_key=excluded.dst_key,
+                    parent_key=excluded.parent_key,
+                    related_keys_json=excluded.related_keys_json,
+                    source=excluded.source
+                """,
+                (
+                    work_id, src_ns, str(entry.get("sub") or "*"), src_key, op_type,
+                    str(entry.get("dst_ns") or "") or None,
+                    str(entry.get("dst_key") or "") or None,
+                    str(entry.get("parent_key") or "") or None,
+                    json.dumps(list(entry.get("related_keys") or []), ensure_ascii=False),
+                    source, _now(),
+                ),
+            )
+            written += 1
+    return written
+
+
+def load_semantic_map(db: Any, work_id: str) -> dict[tuple[str, str, str], dict]:
+    """Load the alignment table keyed by (ns, sub, key); "*" acts as a wildcard."""
+    table: dict[tuple[str, str, str], dict] = {}
+    with db.connection() as connection:
+        rows = connection.execute(
+            "SELECT * FROM kb_semantic_map WHERE work_id=?", (work_id,),
+        ).fetchall()
+    for row in rows:
+        table[(row["src_ns"], row["sub"], row["src_key"])] = {
+            "op_type": row["op_type"],
+            "dst_ns": row["dst_ns"],
+            "dst_key": row["dst_key"],
+            "parent_key": row["parent_key"],
+            "related_keys": json.loads(row["related_keys_json"] or "[]"),
+        }
+    return table
+
+
+def lookup_semantic(
+    table: dict[tuple[str, str, str], dict], ns: str, sub: str, key: str,
+) -> dict | None:
+    return (
+        table.get((ns, sub, key))
+        or table.get((ns, "*", key))
+        or table.get((ns, sub, "*"))
+        or None
+    )
+
+
+def attach_related_keys(db: Any, work_id: str, *, limit: int = 6) -> int:
+    """Link rows that share a subject or that name each other in their text.
+
+    Book-agnostic: a thread's ``who`` points at those characters, and a row
+    whose text names another row's key gets a link. Nothing here is hard-coded
+    per novel.
+    """
+    rows = [
+        row for row in list_story_records(db, work_id, layer="canonical")
+        if row.get("status") == "active"
+    ]
+    # A name can belong to several subjects, so keep every candidate and pick
+    # by subject match first: 唐三's 玄玉手 must not link to 吉祥's 玄玉手.
+    index: dict[str, list[tuple[str, str]]] = {}
+    for row in rows:
+        parts = str(row["entry_key"]).split(":", 2)
+        if len(parts) == 3:
+            index.setdefault(parts[2], []).append((parts[1], row["entry_key"]))
+
+    def pick(name: str, subject: str, prefixes: tuple[str, ...]) -> str | None:
+        candidates = [
+            (sub, key) for sub, key in index.get(name, [])
+            if key.startswith(prefixes)
+        ]
+        for sub, key in candidates:
+            if sub == subject:
+                return key
+        return None
+
+    linked = 0
+    for row in rows:
+        ns = str(row.get("module") or "")
+        if ns not in {"asset", "ability", "cog", "thread", "rel"}:
+            continue
+        payload = row.get("payload") or {}
+        parts = str(row["entry_key"]).split(":", 2)
+        subject = parts[1] if len(parts) == 3 else ""
+        related: set[str] = set(payload.get("related_keys") or [])
+        if ns == "thread":
+            who = str(payload.get("who") or "")
+            for name in re.split(r"[、，,和与／/]", who):
+                name = name.strip()
+                if not name:
+                    continue
+                for sub, key in index.get(name, []):
+                    if key.startswith("char:"):
+                        related.add(key)
+        text = str(payload.get("value") or "")
+        for name in index:
+            if len(name) < 2 or name == subject or name not in text:
+                continue
+            key = pick(name, subject, ("ability:", "asset:"))
+            if key:
+                related.add(key)
+        related.discard(row["entry_key"])
+        related_list = sorted(related)[:limit]
+        if not related_list:
+            continue
+        if related_list == list(payload.get("related_keys") or []):
+            continue
+        new_payload = dict(payload)
+        new_payload["related_keys"] = related_list
+        with db.transaction() as connection:
+            connection.execute(
+                "UPDATE kb_story_record SET payload_json=? WHERE id=?",
+                (json.dumps(new_payload, ensure_ascii=False), row["id"]),
+            )
+        linked += 1
+    return linked
+
+
+def fold_mentioned_children(
+    db: Any, work_id: str, *, namespaces: tuple[str, ...] = ("ability", "asset"),
+) -> dict:
+    """Mount skills/items that a parent's own text enumerates as ``sub_items``.
+
+    Book-agnostic: if row A's value names two or more other keys of the same
+    subject ("玄玉手、紫极魔瞳、控鹤擒龙…五种基础"), those rows become children of A
+    and are archived, so the top level converges without losing their detail.
+    """
+    rows = [
+        row for row in list_story_records(db, work_id, layer="canonical")
+        if row.get("status") == "active" and str(row.get("module") or "") in namespaces
+    ]
+    by_subject: dict[tuple[str, str], list] = {}
+    for row in rows:
+        parts = str(row["entry_key"]).split(":", 2)
+        if len(parts) != 3:
+            continue
+        by_subject.setdefault((parts[0], parts[1]), []).append((parts[2], row))
+    folded = 0
+    merged_parents = 0
+    for (_ns, subject), items in by_subject.items():
+        keys = {key for key, _row in items}
+        for key, row in items:
+            payload = row.get("payload") or {}
+            text = str(payload.get("value") or "")
+            mentioned = [
+                other for other in keys
+                if other != key and len(other) >= 2 and other in text
+            ]
+            if len(mentioned) < 2:
+                # No sibling key is named; still keep any technique the parent
+                # text enumerates ("含甩手箭等入门手法") as a child entry.
+                named = [
+                    name for name in extract_sub_item_names(text)
+                    if name != key and name not in keys
+                ]
+                existing_subs = payload.get("sub_items") or {}
+                fresh = [name for name in named if name not in existing_subs]
+                if fresh:
+                    sub_items = dict(existing_subs)
+                    for name in fresh:
+                        sub_items[name] = {"val": text, "chapter": row.get("chapter_index")}
+                    core = str(payload.get("core_value") or text)
+                    detail = "；".join(
+                        f"【{name}】{item.get('val')}"
+                        for name, item in sub_items.items()
+                    )
+                    new_payload = dict(payload)
+                    new_payload["core_value"] = core
+                    new_payload["sub_items"] = sub_items
+                    new_payload["value"] = f"{core}（子项：{detail}）"
+                    with db.transaction() as connection:
+                        connection.execute(
+                            "UPDATE kb_story_record SET payload_json=? WHERE id=?",
+                            (json.dumps(new_payload, ensure_ascii=False), row["id"]),
+                        )
+                    merged_parents += 1
+                continue
+            sub_items = dict(payload.get("sub_items") or {})
+            archived = []
+            for other in mentioned:
+                child = next(item for name, item in items if name == other)
+                if child.get("status") != "active":
+                    continue
+                child_payload = child.get("payload") or {}
+                sub_items[other] = {
+                    "val": str(child_payload.get("core_value") or child_payload.get("value") or ""),
+                    "chapter": child.get("chapter_index"),
+                    "folded_from": child["entry_key"],
+                }
+                archived.append(child)
+            if not archived:
+                continue
+            core = str(payload.get("core_value") or text)
+            detail = "；".join(
+                f"【{name}】{item.get('val')}"
+                for name, item in sub_items.items()
+            )
+            new_payload = dict(payload)
+            new_payload["core_value"] = core
+            new_payload["sub_items"] = sub_items
+            new_payload["value"] = f"{core}（子项：{detail}）"
+            new_payload["folded_keys"] = sorted(
+                {*(payload.get("folded_keys") or []),
+                 *(child["entry_key"] for child in archived)}
+            )
+            with db.transaction() as connection:
+                connection.execute(
+                    "UPDATE kb_story_record SET payload_json=? WHERE id=?",
+                    (json.dumps(new_payload, ensure_ascii=False), row["id"]),
+                )
+                for child in archived:
+                    connection.execute(
+                        "UPDATE kb_story_record SET status='archived' WHERE id=?",
+                        (child["id"],),
+                    )
+                    connection.execute(
+                        """
+                        INSERT INTO kb_archive_change(
+                            id, work_id, chapter_index, entry_key, op, module,
+                            info_type, before_json, after_json, evidence, created_at
+                        ) VALUES (?, ?, ?, ?, 'archive', ?, ?, ?, NULL, ?, ?)
+                        """,
+                        (
+                            uuid.uuid4().hex, work_id, child.get("chapter_index"),
+                            child["entry_key"], child.get("module"),
+                            child.get("info_type"),
+                            json.dumps(child.get("payload") or {}, ensure_ascii=False),
+                            f"folded into {row['entry_key']}", _now(),
+                        ),
+                    )
+            folded += len(archived)
+            merged_parents += 1
+    return {"parents": merged_parents, "folded": folded}
+
+
+def merge_detail_payload(
+    before: dict, incoming: dict, *,
+    chapter_index: int, sub_item: str | None = None,
+    sub_items_found: list[str] | None = None,
+) -> dict:
+    """Aggregate detail instead of overwriting a parent skill or item.
+
+    Three shapes are supported:
+
+    * ``sub_items_found`` — the alignment pass declared that this chapter's text
+      mentions concrete techniques of the parent ("甩手箭", "地字一百零八招").
+      Each becomes a child entry, keyed by its own name.
+    * ``sub_item`` — the row itself *is* a child technique being mounted.
+    * neither — the row is one chapter's use of the parent ("本章弹出三颗小石子").
+      It is recorded in ``applications`` / ``last_application`` so the mechanism
+      and the history are never lost.
+    """
+    core = str(
+        before.get("core_value") or before.get("value") or incoming.get("value") or ""
+    )
+    sub_items = dict(before.get("sub_items") or {})
+    payload = {**before, **incoming}
+    payload["core_value"] = core
+    value = str(incoming.get("value") or "").strip()
+    for name in sub_items_found or []:
+        if not name:
+            continue
+        sub_items[str(name)] = {"val": value, "chapter": chapter_index}
+    if sub_item and value:
+        sub_items[sub_item] = {"val": value, "chapter": chapter_index}
+    elif value and value != core and not sub_items_found:
+        payload["last_application"] = {"val": value, "chapter": chapter_index}
+        history = list(before.get("applications") or [])
+        history.append({"chapter": chapter_index, "val": value})
+        payload["applications"] = history[-8:]
+    if sub_items:
+        payload["sub_items"] = sub_items
+        detail = "；".join(
+            f"【{name}】{item.get('val')}"
+            for name, item in sub_items.items()
+        )
+        payload["value"] = f"{core}（子项：{detail}）"
+    else:
+        payload["value"] = core
+    return payload
+
+
 def apply_canonical_rows(
     db: Any, work_id: str, chapter_index: int, rows: list[dict],
     *, origin: str = "chapter_unified", allow_stale: bool = False,
@@ -1816,6 +2206,24 @@ def apply_canonical_rows(
                 payload["members"] = members
                 payload["value"] = "、".join(members)
                 merged += 1
+            elif ns == "char" and str(unified.get("key") or "") == "status":
+                payload["value"] = normalize_status(str(unified.get("val") or ""))
+            elif ns in {"ability", "asset"} and existing is not None:
+                # Never let a single-chapter application overwrite the core
+                # mechanism: sub-techniques accumulate, applications are logged.
+                payload = merge_detail_payload(
+                    before or {}, payload,
+                    chapter_index=chapter_index,
+                    sub_item=str(unified.get("sub_item") or "") or None,
+                    sub_items_found=list(unified.get("sub_items_found") or []),
+                )
+                merged += 1
+            related = unified.get("related_keys") or []
+            if related:
+                current = list((before or {}).get("related_keys") or [])
+                payload["related_keys"] = sorted(
+                    {str(item) for item in [*current, *related] if str(item).strip()}
+                )
             if existing is None:
                 connection.execute(
                     """
@@ -3490,6 +3898,12 @@ def audit_draft(
                         "detail": f"{unit} 支出 {spend}，当前账面 {balance}",
                     })
     return {"passed": not violations, "violations": violations}
+
+
+
+
+
+
 
 
 

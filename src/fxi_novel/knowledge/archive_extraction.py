@@ -1353,15 +1353,9 @@ COG_WORLD_RULE_HINTS = (
 )
 # "武魂" endings are usually a one-chapter battle observation, except these.
 COG_KEEP_WUHUN_HINTS = ("双生", "先天")
-# Sub-techniques collapse into their parent skill instead of fanning out.
-ABILITY_SKILL_ALIASES = {
-    "乌黑小锤": "昊天锤",
-    "唐门轻功": "鬼影迷踪",
-    "铸造锤法": "乱披风锤法",
-    "甩手箭": "唐门暗器",
-    "唐门暗器机括术": "唐门暗器",
-    "暗器百解": "唐门暗器",
-}
+# Per-book skill aliases live in kb_semantic_map (populated once per book by a
+# batched LLM pass). Nothing book-specific is hard-coded here any more.
+SEMANTIC_OP_TYPES = {"alias", "sub_item", "re_route", "related_keys"}
 COG_CONTENT_PREFIX = re.compile(
     r"^\s*(?:type\s*[:=]\s*[a-z_]+\s*[;；,，]?\s*)+", re.IGNORECASE,
 )
@@ -1472,6 +1466,7 @@ def build_unified_registry(
 
 def normalize_unified_rows(
     output: dict, *, known_entities: set[str] | None = None,
+    semantic_map: dict | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Row-level validation: one bad row never invalidates the whole chapter."""
     from . import archive
@@ -1553,12 +1548,6 @@ def normalize_unified_rows(
                     )
                     continue
         if ns == "ability":
-            if key in ABILITY_SKILL_ALIASES:
-                merged = ABILITY_SKILL_ALIASES[key]
-                warnings.append(
-                    f"deltas[{index}] ability「{key}」并入主技能「{merged}」"
-                )
-                key = merged
             if key.endswith(ABILITY_REALM_SUFFIXES):
                 warnings.append(
                     f"deltas[{index}] ability {key} 实为境界/状态，改写入 realm_power"
@@ -1576,6 +1565,45 @@ def normalize_unified_rows(
                 f"deltas[{index}] {key} 属于日常杂物，不入 asset，已跳过"
             )
             continue
+        # Book-specific alignment from kb_semantic_map: alias rename, parent
+        # mounting (sub_item), namespace correction and cross references.
+        sub_item = ""
+        related_keys: list[str] = []
+        sub_items_found: list[str] = []
+        if semantic_map:
+            mapped = archive.lookup_semantic(semantic_map, ns, subject, key)
+            if mapped:
+                op_type = str(mapped.get("op_type") or "")
+                if op_type == "alias" and mapped.get("dst_key"):
+                    warnings.append(
+                        f"deltas[{index}] {ns}「{key}」同义并入「{mapped['dst_key']}」"
+                    )
+                    key = str(mapped["dst_key"])
+                elif op_type == "sub_item" and mapped.get("parent_key"):
+                    parent = str(mapped["parent_key"])
+                    warnings.append(
+                        f"deltas[{index}] {ns}「{key}」作为子项挂到「{parent}」"
+                    )
+                    sub_item, key = key, parent
+                elif op_type == "re_route":
+                    dst_ns = str(mapped.get("dst_ns") or ns)
+                    dst_key = str(mapped.get("dst_key") or key)
+                    warnings.append(
+                        f"deltas[{index}] {ns}「{key}」改路由到 {dst_ns}/{dst_key}"
+                    )
+                    ns, key = dst_ns, dst_key
+                related_keys = list(mapped.get("related_keys") or [])
+            # Sub-techniques declared by the alignment pass are matched inside
+            # this row's text, so their detail survives without a second key.
+            if ns in {"ability", "asset"}:
+                for (map_ns, _map_sub, map_key), entry in semantic_map.items():
+                    if (
+                        entry.get("op_type") == "sub_item"
+                        and map_ns == ns
+                        and entry.get("parent_key") == key
+                        and map_key in value
+                    ):
+                        sub_items_found.append(map_key)
         allowed_ops = UNIFIED_THREAD_OPS if ns == "thread" else UNIFIED_WRITE_OPS
         if op not in allowed_ops:
             warnings.append(f"deltas[{index}] ns={ns} 不支持 op={op}，已跳过")
@@ -1583,6 +1611,8 @@ def normalize_unified_rows(
         rows.append({
             "ns": ns, "sub": subject, "key": key, "op": op,
             "val": value, "ev": str(row.get("ev") or "").strip(),
+            "sub_item": sub_item, "related_keys": related_keys,
+            "sub_items_found": sub_items_found,
         })
     return rows, warnings
 
@@ -1620,6 +1650,7 @@ def apply_unified_output(
     }
     rows, row_warnings = normalize_unified_rows(
         output, known_entities=known_before,
+        semantic_map=archive.load_semantic_map(db, work_id),
     )
     warnings.extend(row_warnings)
 
@@ -2413,6 +2444,8 @@ async def extract_storyline_network_with_openai(
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"]
     return parse_storyline_network_output(content)
+
+
 
 
 

@@ -2670,3 +2670,66 @@ def test_event_records_keep_cause_narrative_outcome_distinct(tmp_path) -> None:
 
 
 
+
+
+def test_status_normalisation_and_sub_item_rules(tmp_path) -> None:
+    # 战斗动作被剥离，健康陈述归一
+    assert archive.normalize_status("战斗状态凌厉，未催内力即一脚踢昏凌风，体力与状态完好") == "状态完好"
+    assert archive.normalize_status("已恢复正常") == "状态完好"
+    # 持久伤病优先于健康词
+    assert "咬穿" in archive.normalize_status("右腿被曼陀罗蛇咬穿，状态完好")
+    # 枚举提取：通用中文触发词，不含书名专有逻辑
+    names = archive.extract_sub_item_names("含甩手箭等入门手法，另有机括类袖箭直射")
+    assert "甩手箭" in names
+    # 父子聚合：父记录的 value 提到子记录 key 时折叠为 sub_items
+    db = _db(tmp_path)
+    archive_extraction.apply_unified_output(db, "w1", 1, {
+        "scenes": [], "new_aliases": [],
+        "deltas": [
+            {"ns": "ability", "sub": "唐三", "key": "唐门基础功法", "op": "set",
+             "val": "玄玉手与紫极魔瞳两种基础，皆需长期打磨", "ev": "e"},
+            {"ns": "ability", "sub": "唐三", "key": "玄玉手", "op": "set",
+             "val": "手掌坚韧且隔绝毒素，火候尚浅", "ev": "e"},
+            {"ns": "ability", "sub": "唐三", "key": "紫极魔瞳", "op": "set",
+             "val": "借紫气修炼眼力，可达入微", "ev": "e"},
+        ],
+    }, text="t")
+    report = archive.fold_mentioned_children(db, "w1")
+    assert report["folded"] == 2
+    rows = {row["entry_key"]: row for row in archive.list_story_records(db, "w1", layer="canonical")}
+    parent = rows["ability:唐三:唐门基础功法"]["payload"]
+    assert set(parent["sub_items"]) == {"玄玉手", "紫极魔瞳"}
+    assert rows["ability:唐三:玄玉手"]["status"] == "archived"
+    assert archive.attach_related_keys(db, "w1") >= 0
+    db.close()
+
+
+def test_legacy_namespace_bridge_and_semantic_map(tmp_path) -> None:
+    from fxi_novel.knowledge import semantic
+
+    assert semantic.guess_namespace("state_delta", "identity") == "char"
+    assert semantic.guess_namespace("relation", "师徒") == "rel"
+    assert semantic.guess_namespace("fact", "玄天宝录") == "asset"
+    assert semantic.guess_namespace("fact", "魂环年限规则") == "rule"
+    db = _db(tmp_path)
+    written = archive.put_semantic_map(db, "w1", [
+        {"src_ns": "ability", "sub": "唐三", "src_key": "甩手箭",
+         "op_type": "sub_item", "parent_key": "唐门暗器"},
+        {"src_ns": "ability", "sub": "唐三", "src_key": "乌黑小锤",
+         "op_type": "alias", "dst_key": "昊天锤"},
+    ])
+    assert written == 2
+    table = archive.load_semantic_map(db, "w1")
+    rows, _warnings = archive_extraction.normalize_unified_rows(
+        {"deltas": [
+            {"ns": "ability", "sub": "唐三", "key": "甩手箭", "op": "set",
+             "val": "手腕寸劲甩出短箭", "ev": "e"},
+            {"ns": "ability", "sub": "唐三", "key": "乌黑小锤", "op": "set",
+             "val": "通体乌黑的圆柱小锤", "ev": "e"},
+        ]},
+        semantic_map=table,
+    )
+    keys = {(row["key"], row["sub_item"]) for row in rows}
+    assert ("唐门暗器", "甩手箭") in keys
+    assert ("昊天锤", "") in keys
+    db.close()

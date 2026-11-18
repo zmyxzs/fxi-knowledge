@@ -1303,6 +1303,23 @@ class KnowledgeServer:
         canonical = archive.canonical_entries_for_entity(
             self.db, row["id"], name, at_chapter=at_chapter,
         )
+        if not any(
+            str((entry.get("payload") or {}).get("ns") or "") == "char"
+            and str((entry.get("payload") or {}).get("predicate") or "") == "status"
+            for entry in canonical
+        ):
+            # A character with no recorded status is, by default, unharmed.
+            canonical = [
+                *canonical,
+                {
+                    "entry_key": f"char:{name}:status",
+                    "payload": {
+                        "ns": "char", "subject": name, "predicate": "status",
+                        "value": archive.STATUS_HEALTHY, "default": True,
+                    },
+                    "chapter_index": at_chapter,
+                },
+            ]
         events_total = archive.count_scene_records(
             self.db, row["id"], max_chapter=at_chapter, participant=name,
         )
