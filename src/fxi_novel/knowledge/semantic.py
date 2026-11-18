@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from typing import Any
 
 import httpx
@@ -310,6 +309,206 @@ def align_with_llm(
     }
 
 
+SUBJECT_ALIGN_PROMPT = """你在为知识库做同义/父子归并。输入是**同一角色**的一组编号条目：
+[1] 技能名：一句话说明
+[2] 技能名：一句话说明
+...
+
+只输出极简 JSON 数组，元素形如：
+{"from_id": 3, "to_id": 4, "op": "alias"}
+{"from_id": 5, "to_id": 2, "op": "sub_item"}
+{"from_id": 1, "to_id": 6, "op": "related"}
+
+op 含义：
+- alias：from 与 to 是同一个东西的不同叫法（保留 to）
+- sub_item：from 是 to 的子技能/具体手法/分项（to 是主条目）
+- related：两者明确互相牵涉但不是同一物（技能↔道具等）
+
+铁律：
+1. **只输出数字下标，绝不输出任何中文字符、不解释、不复述输入。**
+2. 没有可归并的就输出 []。
+3. 拿不准的不输出。"""
+
+
+def _subject_key(item: dict) -> tuple[str, str]:
+    return (str(item["src_ns"]), str(item["sub"]))
+
+
+def align_by_subject(
+    candidates: list[dict], *,
+    base_url: str, api_key: str, model: str,
+    batch_size: int = 20, timeout: float = 300.0, max_calls: int = 40,
+) -> dict:
+    """Align numbered candidates within one character, so the model never
+    has to type Chinese: it only returns integer indices.
+
+    This exists because free-form alignment made the model echo its input,
+    which produced zero usable mappings across 66k tokens.
+    """
+    grouped: dict[tuple[str, str], list[dict]] = {}
+    for item in candidates:
+        grouped.setdefault(_subject_key(item), []).append(item)
+
+    entries: list[dict] = []
+    calls = 0
+    failures = 0
+    parse_failures = 0
+    skipped_groups = 0
+    prompt_tokens = 0
+    completion_tokens = 0
+    for (_ns, _subject), items in grouped.items():
+        if len(items) < 2:
+            continue
+        if calls >= max_calls:
+            skipped_groups += 1
+            continue
+        for offset in range(0, len(items), batch_size):
+            if calls >= max_calls:
+                skipped_groups += 1
+                break
+            chunk = items[offset: offset + batch_size]
+            if len(chunk) < 2:
+                continue
+            numbered = "\n".join(
+                f"[{index}] {item['src_key']}：{str(item.get('sample_val') or '')[:40]}"
+                for index, item in enumerate(chunk, start=1)
+            )
+            body = {
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": SUBJECT_ALIGN_PROMPT},
+                    {"role": "user", "content": numbered},
+                ],
+                "temperature": 0,
+                "reasoning_effort": "none",
+            }
+            try:
+                response = httpx.post(
+                    base_url.rstrip("/") + "/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=body, timeout=timeout,
+                )
+                response.raise_for_status()
+                data = response.json()
+            except (httpx.HTTPError, ValueError):
+                failures += 1
+                calls += 1
+                continue
+            calls += 1
+            usage = data.get("usage") or {}
+            prompt_tokens += int(usage.get("prompt_tokens") or 0)
+            completion_tokens += int(usage.get("completion_tokens") or 0)
+            content = str(data["choices"][0]["message"]["content"] or "")
+            pairs = _parse_index_pairs(content)
+            if not pairs:
+                parse_failures += 1
+            for pair in pairs:
+                source_index = int(pair.get("from_id") or 0)
+                target_index = int(pair.get("to_id") or 0)
+                op = str(pair.get("op") or "")
+                if op not in {"alias", "sub_item", "related"}:
+                    continue
+                if not (1 <= source_index <= len(chunk) and 1 <= target_index <= len(chunk)):
+                    continue
+                if source_index == target_index:
+                    continue
+                source, target = chunk[source_index - 1], chunk[target_index - 1]
+                entry = {
+                    "src_ns": source["src_ns"], "sub": source["sub"],
+                    "src_key": source["src_key"],
+                }
+                if op == "alias":
+                    entry.update({"op_type": "alias", "dst_key": target["src_key"]})
+                elif op == "sub_item":
+                    entry.update({
+                        "op_type": "sub_item", "parent_key": target["src_key"],
+                    })
+                else:
+                    entry.update({
+                        "op_type": "related_keys",
+                        "related_keys": [
+                            f"{target['src_ns']}:{target['sub']}:{target['src_key']}"
+                        ],
+                    })
+                entries.append(entry)
+    return {
+        "entries": entries,
+        "calls": calls,
+        "failures": failures,
+        "parse_failures": parse_failures,
+        "skipped_groups": skipped_groups,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+    }
+
+
+def _parse_index_pairs(content: str) -> list[dict]:
+    """Parse the integer-only reply; anything with prose is rejected."""
+    text = str(content or "").strip()
+    start, end = text.find("["), text.rfind("]")
+    if start < 0 or end <= start:
+        return []
+    try:
+        parsed = json.loads(text[start: end + 1])
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    pairs: list[dict] = []
+    for item in parsed:
+        if isinstance(item, dict) and "from_id" in item and "to_id" in item:
+            pairs.append(item)
+    return pairs
+
+
+def structural_alignment(candidates: list[dict]) -> list[dict]:
+    """Deterministic alias/sub_item/related detection, no model involved.
+
+    A capability the model refuses to fill must not leave the table empty: two
+    keys of the same subject where one names the other become sub_item pairs,
+    and cross-namespace mentions become related_keys links.
+    """
+    by_subject: dict[tuple[str, str], list[dict]] = {}
+    for item in candidates:
+        by_subject.setdefault((item["src_ns"], item["sub"]), []).append(item)
+    name_index: dict[str, tuple[str, str, str]] = {}
+    for item in candidates:
+        name_index.setdefault(
+            item["src_key"], (item["src_ns"], item["sub"], item["src_key"]),
+        )
+    entries: list[dict] = []
+    for (ns, _subject), items in by_subject.items():
+        if ns not in {"ability", "asset"}:
+            # Only skills and items have parent/child structure; a rule or a
+            # place must never be absorbed into another row.
+            continue
+        keys = {item["src_key"] for item in items}
+        for item in items:
+            text = str(item.get("sample_val") or "")
+            mentioned = [
+                other for other in keys
+                if other != item["src_key"] and len(other) >= 2 and other in text
+            ]
+            for other in mentioned:
+                entries.append({
+                    "src_ns": item["src_ns"], "sub": item["sub"],
+                    "src_key": other, "op_type": "sub_item",
+                    "parent_key": item["src_key"],
+                })
+            # Cross-namespace mentions: skill ↔ item ↔ cognition.
+            for name, (ns2, sub2, key2) in name_index.items():
+                if len(name) < 2 or name == item["src_key"] or name not in text:
+                    continue
+                if ns2 == item["src_ns"] and sub2 == item["sub"]:
+                    continue
+                entries.append({
+                    "src_ns": item["src_ns"], "sub": item["sub"],
+                    "src_key": item["src_key"], "op_type": "related_keys",
+                    "related_keys": [f"{ns2}:{sub2}:{key2}"],
+                })
+    return entries
+
+
 def deterministic_entries(candidates: list[dict]) -> list[dict]:
     """Level-1 rules: legacy namespace bridging and obvious re-routes."""
     entries: list[dict] = []
@@ -359,6 +558,9 @@ def run_alignment(
     written = archive.put_semantic_map(
         db, work_id, deterministic_entries(candidates), source="rule",
     )
+    written += archive.put_semantic_map(
+        db, work_id, structural_alignment(candidates), source="rule:structural",
+    )
     report = {
         "cached": False, "candidates": len(candidates),
         "rule_entries": written, "calls": 0,
@@ -373,9 +575,11 @@ def run_alignment(
         if item["src_ns"] in {"ability", "asset", "cog", "thread", "rule", "unknown"}
     ]
     report["alignable"] = len(alignable)
-    aligned = align_with_llm(
+    # Numbered, per-character batches: the model only returns integer indices,
+    # which finally survives instead of echoing the Chinese input.
+    aligned = align_by_subject(
         alignable, base_url=base_url, api_key=api_key, model=model,
-        work_title=str(work_id),
+        max_calls=int(os.environ.get("FXI_KB_ALIGN_MAX_CALLS") or 40),
     )
     written += archive.put_semantic_map(db, work_id, aligned["entries"], source="llm")
     report.update({
@@ -383,10 +587,14 @@ def run_alignment(
         "prompt_tokens": aligned["prompt_tokens"],
         "completion_tokens": aligned["completion_tokens"],
         "entries": written,
+        "llm_entries": len(aligned["entries"]),
+        "parse_failures": aligned.get("parse_failures", 0),
+        "failures": aligned.get("failures", 0),
+        "skipped_groups": aligned.get("skipped_groups", 0),
     })
-    if re.search(r"\d", str(written)):
-        report["llm_entries"] = len(aligned["entries"])
     return report
+
+
 
 
 

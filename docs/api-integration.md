@@ -546,3 +546,43 @@ python scripts/kb_ingest_book.py --database data/kb/fxi_kb_prod.sqlite3 \
 ---
 
 维护：`docs/api-integration.md` · 母库 `data/kb/fxi_kb_prod.sqlite3` · 备份 `data/kb/backups/`（只读）
+
+
+---
+
+## 11. 写作与剧情规划工作流（`/api/writing/*`）
+
+四个接口服务于「立项 → 10 章规划 → 同人截胡 → 单章扩写」。全部**只读**、`chapter_index <= at_chapter` 硬锁，不返回任何未来信息；POST 接口不需要写密钥。
+
+```bash
+# ① 10 章规划上下文包（4,000–6,500 字）
+curl -X POST http://127.0.0.1:8766/api/writing/plan_pack -H 'Content-Type: application/json' -d '{
+  "work": "斗罗大陆", "at_chapter": 50, "plan_window": 10,
+  "focus_entities": ["唐三", "小舞", "玉小刚"],
+  "benchmark_work": null, "benchmark_range": null
+}'
+
+# ② 按需查询路由（agent tool-calling）
+curl -X POST http://127.0.0.1:8766/api/writing/query -H 'Content-Type: application/json' -d '{
+  "work": "斗罗大陆", "at_chapter": 50, "intent": "item_lineage",
+  "targets": ["玄天功", "昊天锤"], "expand_related": true
+}'
+
+# ③ 同人分叉状态机 + 先知截胡雷达
+curl "http://127.0.0.1:8766/api/writing/fanfic_horizon?canon_work=%E6%96%97%E7%BD%97%E5%A4%A7%E9%99%86&divergence_chapter=230&lookahead=30"
+
+# ④ 单章扩写表演包（1,500–2,500 字）
+curl -X POST http://127.0.0.1:8766/api/writing/scene_pack -H 'Content-Type: application/json' -d '{
+  "work": "斗罗大陆", "at_chapter": 48,
+  "participants": ["唐三", "小舞", "王圣"], "location": "诺丁学院"
+}'
+```
+
+| 接口 | 主要返回块 | 用途 |
+|---|---|---|
+| `plan_pack` | `capability_boundary_lock` / `active_threads` / `information_gaps` / `linked_rules_and_maps` / `benchmark_rhythm` | 细纲生成前的一票否决边界检查与悬念燃料 |
+| `query` | 按 `intent` 返回 `dossiers` / `hostile_relations` / `lineage` / `lore` | 规划 Agent 动态调取，`accepts expand_related` 可一键展开一度关联 |
+| `fanfic_horizon` | `world_state_at_divergence` / `interceptable_opportunities` / `upcoming_canon_events` | 同人分叉零拷贝复用母库，输出「可截胡机缘 + 剧情风暴时间表」 |
+| `scene_pack` | `cast`（voiceprint/identity/realm_power/status/ability/asset）/ `relations` / `information_gaps` / `location` | 单章正文扩写的高浓度表演包 |
+
+`GET /api/writing/intents` 返回 4 类 intent 的说明，可直接转成 tool schema。

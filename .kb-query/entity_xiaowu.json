@@ -1,0 +1,3023 @@
+{
+  "work": "斗罗大陆",
+  "archive": true,
+  "work_id": "384cb956cf104e8486edf1b33bc3d4e8",
+  "canonical_name": "小舞",
+  "entity_type": null,
+  "role_tier": null,
+  "aliases": [
+    "三五组合",
+    "三五组合成员",
+    "五妹",
+    "傻丫头",
+    "兔子",
+    "哥",
+    "好老婆",
+    "妹子",
+    "小三",
+    "小丫头",
+    "小兔子",
+    "小妹妹",
+    "小煞星",
+    "小舞妹妹",
+    "小舞姐",
+    "小舞灵魂",
+    "我的爱人",
+    "柔骨斗罗",
+    "柔骨魅兔",
+    "爱人",
+    "白兔",
+    "老大",
+    "长发缠绕",
+    "香香"
+  ],
+  "hard_rules": {},
+  "snapshot": null,
+  "canonical": [
+    {
+      "id": "0618d069a4a246e9988f975965834966",
+      "category": "fact",
+      "chapter_index": 842,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "identity",
+        "value": "诺丁学院七舍工读生、七舍舍长、十万年魂兽化形、海神顶级一考考验者、海神岛贵宾、由十万年魂兽修炼成人的人形",
+        "evidence": "我从十万年魂兽修炼成人",
+        "ns": "char",
+        "member_log": [
+          "+诺丁学院七舍工读生",
+          "+七舍舍长",
+          "+十万年魂兽化形",
+          "+海神顶级一考考验者",
+          "+海神岛贵宾",
+          "+由十万年魂兽修炼成人的人形"
+        ],
+        "members": [
+          "诺丁学院七舍工读生",
+          "七舍舍长",
+          "十万年魂兽化形",
+          "海神顶级一考考验者",
+          "海神岛贵宾",
+          "由十万年魂兽修炼成人的人形"
+        ]
+      },
+      "entry_key": "char:小舞:identity",
+      "layer": "canonical",
+      "module": "char",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 27,
+      "status": "active"
+    },
+    {
+      "id": "e1b585257218476ea0257b4d57490f11",
+      "category": "fact",
+      "chapter_index": 519,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "voiceprint",
+        "value": "白色连衣长裙及脚面，黑发垂至巨猿肩头，容颜精致如精灵，说话温柔恬淡",
+        "evidence": "白色连衣长裙覆盖到脚面",
+        "ns": "char"
+      },
+      "entry_key": "char:小舞:voiceprint",
+      "layer": "canonical",
+      "module": "char",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 6,
+      "status": "active"
+    },
+    {
+      "id": "fb40cb7306ce4573944384ba97b189a4",
+      "category": "fact",
+      "chapter_index": 527,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "兔武魂",
+        "value": "武魂为兔，很可爱的那种小白兔",
+        "evidence": "一只只有巴掌大小的小白兔静静的躺在唐三胸前",
+        "ns": "ability",
+        "core_value": "武魂为兔，很可爱的那种小白兔",
+        "last_application": {
+          "val": "燃烧生命献祭后化为巴掌大小白兔本体，服相思断肠红后成长至尺余",
+          "chapter": 527
+        },
+        "applications": [
+          {
+            "chapter": 79,
+            "val": "武魂玉兔附体，生出兔耳与白茸茸毛发，身躯更修长"
+          },
+          {
+            "chapter": 146,
+            "val": "已猎取第三个千年魂环"
+          },
+          {
+            "chapter": 527,
+            "val": "燃烧生命献祭后化为巴掌大小白兔本体，服相思断肠红后成长至尺余"
+          }
+        ]
+      },
+      "entry_key": "ability:小舞:兔武魂",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 7,
+      "status": "active"
+    },
+    {
+      "id": "01bb9902406c4fa1bc394cf939379885",
+      "category": "fact",
+      "chapter_index": 1037,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "location",
+        "value": "嘉陵关元帅府议事大厅",
+        "evidence": "小舞搂着唐三的尸体在大厅中央",
+        "ns": "char"
+      },
+      "entry_key": "char:小舞:location",
+      "layer": "canonical",
+      "module": "char",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 97,
+      "status": "active"
+    },
+    {
+      "id": "588100e5e5fa40ca8a402fca93802da0",
+      "category": "fact",
+      "chapter_index": 1018,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "柔技",
+        "value": "利用身体柔软与坚韧发动的摔技，可双腿缠颈借力将人摔出",
+        "evidence": "被小舞的柔技锁定",
+        "ns": "ability",
+        "core_value": "利用身体柔软与坚韧发动的摔技，可双腿缠颈借力将人摔出",
+        "last_application": {
+          "val": "以柔克刚的近身锁技，等级相近被锁即无反抗余地，曾一招制住九十六级三供奉",
+          "chapter": 1018
+        },
+        "applications": [
+          {
+            "chapter": 31,
+            "val": "以柔软坚韧的手臂与蝎子辫缠绕锁敌，借力掀翻并跨坐扣肩"
+          },
+          {
+            "chapter": 100,
+            "val": "空中蜷缩扭身突破人体极限，可从火焰缝隙钻入近身"
+          },
+          {
+            "chapter": 101,
+            "val": "含第一魂环技腰弓：增强腰力与韧性，可摔出魂力五十级以下非力量型对手"
+          },
+          {
+            "chapter": 173,
+            "val": "八段摔连招，含凌空劫杀盘旋摔、一千零八十度夹颈旋转、腰弓终结，专克控制系，对力量型魂师收效甚微"
+          },
+          {
+            "chapter": 193,
+            "val": "腰弓等柔技受七宝琉璃塔三成力量加成可摔飞高出八级的对手"
+          },
+          {
+            "chapter": 367,
+            "val": "近身缠技更进一步，发辫散开可分五份缠向颈、双臂、双腿，长度暴增覆盖成面"
+          },
+          {
+            "chapter": 368,
+            "val": "领悟柔技中的“柔”，卸力如四两拨千斤，长发与身体柔韧可缠锁对手"
+          },
+          {
+            "chapter": 1018,
+            "val": "以柔克刚的近身锁技，等级相近被锁即无反抗余地，曾一招制住九十六级三供奉"
+          }
+        ]
+      },
+      "entry_key": "ability:小舞:柔技",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 17,
+      "status": "active"
+    },
+    {
+      "id": "c507923648de443fba7a9f536edc6113",
+      "category": "relation",
+      "chapter_index": 26,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "王圣",
+        "value": "surface:同舍老大与学员;attitude:被王圣敬怕并垫付伙食;since:第25章七舍",
+        "evidence": "",
+        "ns": "rel"
+      },
+      "entry_key": "rel:小舞:王圣",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "a0765f94a70445f0afeebb1d5fa59d61",
+      "category": "fact",
+      "chapter_index": 991,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "motivation",
+        "value": "陪伴唐三同赴决战，不甘被千仞雪比下去",
+        "evidence": "吸收魂环不急，我想和你一起去",
+        "ns": "char"
+      },
+      "entry_key": "char:小舞:motivation",
+      "layer": "canonical",
+      "module": "char",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 17,
+      "status": "active"
+    },
+    {
+      "id": "7fe04e0182f246c885dc51f695fdcd07",
+      "category": "fact",
+      "chapter_index": 1047,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "status",
+        "value": "身体化为炽热红光，彻底融入唐三体内，与唐三合为一体",
+        "evidence": "彻底与唐三化为了一体",
+        "ns": "char"
+      },
+      "entry_key": "char:小舞:status",
+      "layer": "canonical",
+      "module": "char",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 160,
+      "status": "active"
+    },
+    {
+      "id": "235184c1bbe24c2b8a29e455ca7fe35c",
+      "category": "relation",
+      "chapter_index": 1043,
+      "payload": {
+        "subject": "唐三",
+        "predicate": "小舞",
+        "value": "surface:爱人;attitude:深情不舍、同生共死;since:第1043章城头梳发诀别",
+        "evidence": "同生共死，这是他们彼此之间的承诺",
+        "ns": "rel"
+      },
+      "entry_key": "rel:唐三:小舞",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 29,
+      "status": "active"
+    },
+    {
+      "id": "8ddff0243a8b4954862387dfb3aa1479",
+      "category": "relation",
+      "chapter_index": 1003,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "唐三",
+        "value": "surface:兄妹爱侣;attitude:毫无保留的信任，愿将生命交付;since:灵魂曾共生于一体",
+        "evidence": "",
+        "ns": "rel"
+      },
+      "entry_key": "rel:小舞:唐三",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 15,
+      "status": "active"
+    },
+    {
+      "id": "a886ac96d9b24f74afeeb97cec0906ae",
+      "category": "fact",
+      "chapter_index": 32,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "兔蹬鹰",
+        "value": "跃起以双臂绞住对手、蝎子辫缠颈、双腿蹬腹后仰拉拽的摔投技巧，小舞自称最得意",
+        "evidence": "那叫兔蹬鹰，可是我最得意的技巧。",
+        "ns": "ability",
+        "related_keys": [
+          "asset:小舞:蝎子辫"
+        ]
+      },
+      "entry_key": "ability:小舞:兔蹬鹰",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "4d1ccfc0eda24637909bcb6b7d0cbf37",
+      "category": "cognition",
+      "chapter_index": 32,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "女老师来历",
+        "value": "女老师误以为小舞年纪小却使魂技，必是魂师宗门家族传承的后辈，不敢得罪",
+        "evidence": "这个孩子背后或许就是一个魂师宗门的力量。",
+        "ns": "cog",
+        "type": "judgment"
+      },
+      "entry_key": "cog:小舞:女老师来历",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "0f678c40c8b0411e9b4ccb8cdbba9538",
+      "category": "fact",
+      "chapter_index": 1006,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "realm_power",
+        "value": "封号斗罗，魂力超过九十五级的戴沐白，居史莱克七怪第二",
+        "evidence": "成为仅次于唐三的史莱克七怪魂力第一强者",
+        "ns": "char"
+      },
+      "entry_key": "char:小舞:realm_power",
+      "layer": "canonical",
+      "module": "char",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 37,
+      "status": "active"
+    },
+    {
+      "id": "db36c7aa090943aa81042d50a901ccb7",
+      "category": "fact",
+      "chapter_index": 61,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "袖箭",
+        "value": "唐三的第一件作品，左腕袖箭，赠予小舞防身",
+        "evidence": "这个就送给你防身吧",
+        "ns": "asset"
+      },
+      "entry_key": "asset:小舞:袖箭",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "5477bd4b594346649e012719b66176ad",
+      "category": "fact",
+      "chapter_index": 62,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "无声袖箭",
+        "value": "唐三亲手为其戴在左臂、调好合拢尺寸的袖箭，可单发也可三箭齐发，声音极小",
+        "evidence": "唐三亲手将袖箭戴在小舞的左臂上",
+        "ns": "asset",
+        "related_keys": [
+          "asset:小舞:袖箭"
+        ]
+      },
+      "entry_key": "asset:小舞:无声袖箭",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "f85976edf2b247148ace20595a7c961b",
+      "category": "relation",
+      "chapter_index": 68,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "戴沐白",
+        "value": "surface:初识;attitude:反感戒备;since:第67章酒店交手",
+        "evidence": "这个人真是莫名其妙。一看就不是什么好人",
+        "ns": "rel"
+      },
+      "entry_key": "rel:小舞:戴沐白",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "cc788a5e627a449b9cc7563ab6026ae6",
+      "category": "cognition",
+      "chapter_index": 75,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "龙须针威力",
+        "value": "已亲眼见龙须针射入物体后蜷缩无法取出，知其歹毒",
+        "evidence": "",
+        "ns": "cog",
+        "type": "judgment"
+      },
+      "entry_key": "cog:小舞:龙须针威力",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "64a9cc0222fa45adb3bcab2cd0cec1ba",
+      "category": "fact",
+      "chapter_index": 89,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "迷惑类魂技",
+        "value": "第二魂环技，双眼血红直视对手令其眩晕，魂力悬殊时遭反噬昏迷",
+        "evidence": "居然有迷惑类的魂技",
+        "ns": "ability"
+      },
+      "entry_key": "ability:小舞:迷惑类魂技",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "59112ee64c99486d824e6085e24d011b",
+      "category": "relation",
+      "chapter_index": 93,
+      "payload": {
+        "subject": "戴沐白",
+        "predicate": "小舞",
+        "value": "surface:同伴;attitude:忌惮敬而远之，认定她是唐三逆鳞;since:第92章见证唐三暴怒",
+        "evidence": "",
+        "ns": "rel"
+      },
+      "entry_key": "rel:戴沐白:小舞",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "8e890cf940ae4af6af39793992f22ddc",
+      "category": "cognition",
+      "chapter_index": 99,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "魂斗罗判断",
+        "value": "小舞自称凭猜测断定学院无魂斗罗，实为掩饰，似乎掌握内情",
+        "evidence": "有些掩饰的道",
+        "ns": "cog",
+        "type": "judgment"
+      },
+      "entry_key": "cog:小舞:魂斗罗判断",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "baba9ad955804b3a9727796d63372cdc",
+      "category": "relation",
+      "chapter_index": 100,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "马红俊",
+        "value": "surface:对手;attitude:调侃轻视（称其土鸡）;since:第99章交手",
+        "evidence": "你说谁是土鸡？",
+        "ns": "rel"
+      },
+      "entry_key": "rel:小舞:马红俊",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "fb551a74fa3e43f3b9963e32c7c6ec5d",
+      "category": "relation",
+      "chapter_index": 171,
+      "payload": {
+        "subject": "马红俊",
+        "predicate": "小舞",
+        "value": "surface:同学;attitude:感激亲近;since:第170章小舞主动助其寻仇",
+        "evidence": "",
+        "ns": "rel"
+      },
+      "entry_key": "rel:马红俊:小舞",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 2,
+      "status": "active"
+    },
+    {
+      "id": "dfaddb0ebcd84675969a82cd19cd65d1",
+      "category": "fact",
+      "chapter_index": 176,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "铁斗魂徽章",
+        "value": "注册大斗魂场后领取的初始斗魂徽章，花费十金币注册费",
+        "evidence": "更改自己铁斗魂徽章上的名号",
+        "ns": "asset",
+        "core_value": "注册大斗魂场后领取的初始斗魂徽章，花费十金币注册费",
+        "last_application": {
+          "val": "徽章名号已改为化名，兼报一对一与二对二斗魂",
+          "chapter": 176
+        },
+        "applications": [
+          {
+            "chapter": 176,
+            "val": "徽章名号已改为化名，兼报一对一与二对二斗魂"
+          }
+        ]
+      },
+      "entry_key": "asset:小舞:铁斗魂徽章",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 3,
+      "status": "active"
+    },
+    {
+      "id": "618b044c3ce4461a87526002664c9a12",
+      "category": "relation",
+      "chapter_index": 113,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "庆宝",
+        "value": "surface:斗魂对手;attitude:不耐轻敌;since:第113章一对一斗魂",
+        "evidence": "",
+        "ns": "rel"
+      },
+      "entry_key": "rel:小舞:庆宝",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "46b255a1d00d4ab5b06d6483d6aecf3b",
+      "category": "fact",
+      "chapter_index": 332,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "腰弓",
+        "value": "第一魂环技能，勾颈蹬胸将对手甩起并飞身返摔出擂台",
+        "evidence": "腰弓发动，小舞的双脚准确的点在扑下来胖子的肚子上",
+        "ns": "ability",
+        "core_value": "第一魂环技能，勾颈蹬胸将对手甩起并飞身返摔出擂台",
+        "last_application": {
+          "val": "倒翻双腿朝天点住下压胖子腹部，减缓其下压之势并增幅唐三的借力",
+          "chapter": 332
+        },
+        "applications": [
+          {
+            "chapter": 173,
+            "val": "三十级后可无间隔连续发动，每次发动间隙足以凝聚魂力"
+          },
+          {
+            "chapter": 332,
+            "val": "倒翻双腿朝天点住下压胖子腹部，减缓其下压之势并增幅唐三的借力"
+          }
+        ]
+      },
+      "entry_key": "ability:小舞:腰弓",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 5,
+      "status": "active"
+    },
+    {
+      "id": "ef5ade01cdc7436a8b62f92f35d4b40f",
+      "category": "cognition",
+      "chapter_index": 138,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "泰坦巨猿身份",
+        "value": "称泰坦巨猿为二明，能听懂其言、为其护法凝环",
+        "evidence": "二明，大明还好么？",
+        "ns": "cog",
+        "type": "judgment"
+      },
+      "entry_key": "cog:小舞:泰坦巨猿身份",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "eea2b6e22cd14a3295e51205e0abcea0",
+      "category": "fact",
+      "chapter_index": 425,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "瞬移",
+        "value": "第三魂技，紫光包裹身体凭空消失并出现在短距内目标身前",
+        "evidence": "下一刻，小舞已经来到了那释放光环的对手身边",
+        "ns": "ability",
+        "core_value": "第三魂技，紫光包裹身体凭空消失并出现在短距内目标身前",
+        "last_application": {
+          "val": "瞬间转移身形，可借无敌金身掩护贴近或脱离对手",
+          "chapter": 425
+        },
+        "applications": [
+          {
+            "chapter": 177,
+            "val": "第三魂环技，身形闪烁间绕到对手背后"
+          },
+          {
+            "chapter": 425,
+            "val": "瞬间转移身形，可借无敌金身掩护贴近或脱离对手"
+          }
+        ]
+      },
+      "entry_key": "ability:小舞:瞬移",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 5,
+      "status": "active"
+    },
+    {
+      "id": "abc61be536f24150a3da9e8d1f7d7711",
+      "category": "fact",
+      "chapter_index": 877,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "八段摔",
+        "value": "柔技中最狂暴的摔法，连摔八下，摔出第一下后几乎无法反抗",
+        "evidence": "爆杀八段摔爆发",
+        "ns": "ability",
+        "core_value": "柔技中最狂暴的摔法，连摔八下，摔出第一下后几乎无法反抗",
+        "last_application": {
+          "val": "十万年本命魂环配合虚无爆发的第六魂技",
+          "chapter": 877
+        },
+        "applications": [
+          {
+            "chapter": 723,
+            "val": "抓摔唐三并借震荡推进，海神之光不反弹摔投技"
+          },
+          {
+            "chapter": 877,
+            "val": "十万年本命魂环配合虚无爆发的第六魂技"
+          }
+        ],
+        "related_keys": [
+          "ability:小舞:柔技"
+        ]
+      },
+      "entry_key": "ability:小舞:八段摔",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 5,
+      "status": "active"
+    },
+    {
+      "id": "73af5039b0a64b138ad03263a09c0bbb",
+      "category": "fact",
+      "chapter_index": 175,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "disguise",
+        "value": "柔骨魅兔（斗魂场绰号）",
+        "evidence": "不如就叫柔骨魅兔吧",
+        "ns": "char"
+      },
+      "entry_key": "char:小舞:disguise",
+      "layer": "canonical",
+      "module": "char",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "03fc5c0544fe44be838b0cae12329122",
+      "category": "cognition",
+      "chapter_index": 206,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "与唐三的真实关系",
+        "value": "detail:宁荣荣等人早把无血缘的唐三小舞看作一对，并非兄妹",
+        "evidence": "你们又没有血缘关系。",
+        "ns": "cog",
+        "type": "judgment"
+      },
+      "entry_key": "cog:小舞:与唐三的真实关系",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "0244c5b88ce74b3b882b70c917428087",
+      "category": "cognition",
+      "chapter_index": 251,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "独孤博来校",
+        "value": "唐三以为小舞只是惧怕独孤博的毒，未察觉其另有隐忧",
+        "evidence": "唐三以为小舞是惧怕独孤博的实力和剧毒",
+        "ns": "cog",
+        "type": "judgment"
+      },
+      "entry_key": "cog:小舞:独孤博来校",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "61476616b847431b89fcaac47f76ace1",
+      "category": "fact",
+      "chapter_index": 527,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "相思断肠红",
+        "value": "认小舞为主、永不凋零的仙品药草，小舞拒绝服用随身携带",
+        "evidence": "一整株相思断肠红很快就被她吃完了",
+        "ns": "asset",
+        "core_value": "认小舞为主、永不凋零的仙品药草，小舞拒绝服用随身携带",
+        "last_application": {
+          "val": "整株被化为小兔的小舞服食吸收",
+          "chapter": 527
+        },
+        "applications": [
+          {
+            "chapter": 286,
+            "val": "小舞随身携带、只有她能闻到花香的仙品药草，小舞未肯服下"
+          },
+          {
+            "chapter": 305,
+            "val": "认主后金刚不坏，挡住人面魔蛛蛛矛穿刺，救下小舞一命"
+          },
+          {
+            "chapter": 375,
+            "val": "藏于怀中，金红光热流由此涌入体内"
+          },
+          {
+            "chapter": 527,
+            "val": "整株被化为小兔的小舞服食吸收"
+          }
+        ]
+      },
+      "entry_key": "asset:小舞:相思断肠红",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 9,
+      "status": "active"
+    },
+    {
+      "id": "5b1efd45b94c4de782aa779b3c0968ec",
+      "category": "cognition",
+      "chapter_index": 255,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "唐三是否看破",
+        "value": "唐三紫极魔瞳扫过时她疑心秘密被看穿，见其神色如常才稍安",
+        "evidence": "",
+        "ns": "cog",
+        "type": "judgment"
+      },
+      "entry_key": "cog:小舞:唐三是否看破",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "0de55450925f480cb254a816c9f74328",
+      "category": "fact",
+      "chapter_index": 286,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "紫檀木梳",
+        "value": "母亲亲手以上好檀香紫檀雕刻的深紫木梳，母亲留给她最后的遗物",
+        "evidence": "这是妈妈送给我的，是妈妈亲手所做",
+        "ns": "asset"
+      },
+      "entry_key": "asset:小舞:紫檀木梳",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "10047688bf4945788857cb0743552b3a",
+      "category": "cognition",
+      "chapter_index": 286,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "梳头之诺",
+        "value": "小舞按母亲遗言让唐三用紫檀木梳为她梳头，意味认定其为心上人，唐三并不知此含义",
+        "evidence": "女人的头发，一生之中，只有一个男人才能为她梳起",
+        "ns": "cog",
+        "type": "judgment",
+        "related_keys": [
+          "asset:小舞:紫檀木梳"
+        ]
+      },
+      "entry_key": "cog:小舞:梳头之诺",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "530d7c016b9c477f9955d99aaa1fbdfa",
+      "category": "relation",
+      "chapter_index": 306,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "柳二龙",
+        "value": "surface:母女兼师徒;attitude:感激依恋;since:第305章认母",
+        "evidence": "妈妈，妈妈……",
+        "ns": "rel"
+      },
+      "entry_key": "rel:小舞:柳二龙",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "b1ba252b5642495ea5bb4b805fea9f3c",
+      "category": "relation",
+      "chapter_index": 537,
+      "payload": {
+        "subject": "柳二龙",
+        "predicate": "小舞",
+        "value": "surface:干母女;attitude:悲愤心疼、欲为其复仇;since:认小舞为干女儿",
+        "evidence": "",
+        "ns": "rel"
+      },
+      "entry_key": "rel:柳二龙:小舞",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 2,
+      "status": "active"
+    },
+    {
+      "id": "bb819fff2b2240c685503023aad4359d",
+      "category": "fact",
+      "chapter_index": 307,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "龙芝叶",
+        "value": "疗伤固本，唐三从冰火两仪眼所得",
+        "evidence": "那是龙芝叶，有疗伤固本之功效",
+        "ns": "asset"
+      },
+      "entry_key": "asset:小舞:龙芝叶",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "96556438b91b4469870c69a6a3e3fab6",
+      "category": "cognition",
+      "chapter_index": 373,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "对手轻敌",
+        "value": "巴拉克学院队长因轻视小舞外表而未防范其近身柔技",
+        "evidence": "他确实像马红俊说的那样，实在太轻视小舞了",
+        "ns": "cog",
+        "type": "judgment",
+        "related_keys": [
+          "ability:小舞:柔技"
+        ]
+      },
+      "entry_key": "cog:小舞:对手轻敌",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "62aa222f5ab34e6892f7364527d872e2",
+      "category": "cognition",
+      "chapter_index": 374,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "金红光罩来源",
+        "value": "不知金红色光芒由相思断肠红自行护主产生",
+        "evidence": "就连小舞自己现在都不知道发生了什么",
+        "ns": "cog",
+        "type": "judgment",
+        "related_keys": [
+          "asset:小舞:相思断肠红"
+        ]
+      },
+      "entry_key": "cog:小舞:金红光罩来源",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "2606ed47e73e4838a2571a4d891bfc7d",
+      "category": "relation",
+      "chapter_index": 380,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "火舞",
+        "value": "surface:竞争对手;attitude:冷淡戒备;since:第379章晋级赛",
+        "evidence": "",
+        "ns": "rel"
+      },
+      "entry_key": "rel:小舞:火舞",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "624e9c9244034288ad3808b8acb3a308",
+      "category": "relation",
+      "chapter_index": 386,
+      "payload": {
+        "subject": "玉小刚",
+        "predicate": "小舞",
+        "value": "surface:师徒;attitude:悉心指点、预判对手;since:赛前特训",
+        "evidence": "大师给小舞的指点，完全是围绕着一个闪字上",
+        "ns": "rel"
+      },
+      "entry_key": "rel:玉小刚:小舞",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "67b9d31771c846869a46cb3302f95fe9",
+      "category": "fact",
+      "chapter_index": 400,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "金红光芒护体",
+        "value": "从小舞身上冒出的金红色光芒，可解除白衣人香气对七怪的定身与封魂",
+        "evidence": "一层金红色的光芒突然从小舞身上冒了出来",
+        "ns": "asset"
+      },
+      "entry_key": "asset:小舞:金红光芒护体",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "ad077f7496c544ebb5b1c133058b622f",
+      "category": "relation",
+      "chapter_index": 838,
+      "payload": {
+        "subject": "唐昊",
+        "predicate": "小舞",
+        "value": "surface:公媳;attitude:认可疼惜，视如家人;since:第838章",
+        "evidence": "",
+        "ns": "rel"
+      },
+      "entry_key": "rel:唐昊:小舞",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 2,
+      "status": "active"
+    },
+    {
+      "id": "25f8d35605374c609c5234822a571e87",
+      "category": "fact",
+      "chapter_index": 624,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "柔骨锁",
+        "value": "第五魂技，近身锁定对手，实力不足锁定者一倍以上便无法挣脱，脱离后对手僵持五秒，施展时不能再用其他攻击",
+        "evidence": "整个人就在这缠绕的瞬间完成了对千仞雪的锁定",
+        "ns": "ability",
+        "core_value": "第五魂技，近身锁定对手，实力不足锁定者一倍以上便无法挣脱，脱离后对手僵持五秒，施展时不能再用其他攻击",
+        "last_application": {
+          "val": "以双臂缠锁敌人完成锁定，将对手甩成高速旋转光轮",
+          "chapter": 624
+        },
+        "applications": [
+          {
+            "chapter": 624,
+            "val": "以双臂缠锁敌人完成锁定，将对手甩成高速旋转光轮"
+          }
+        ]
+      },
+      "entry_key": "ability:小舞:柔骨锁",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 3,
+      "status": "active"
+    },
+    {
+      "id": "486e1c53b1354cf7bc172060701e3449",
+      "category": "fact",
+      "chapter_index": 525,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "蓝银皇右腿骨",
+        "value": "唐三临死前剥离甩来的魂骨，可用其技能飞行逃走",
+        "evidence": "小舞，魂骨技能飞行，快走",
+        "ns": "asset"
+      },
+      "entry_key": "asset:小舞:蓝银皇右腿骨",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "9c4e9792609f4808bfb46fa07165878e",
+      "category": "fact",
+      "chapter_index": 526,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "献祭",
+        "value": "燃烧生命与灵魂融入魂环，使十万年魂环必定与唐三融合",
+        "evidence": "将自身献祭于唐三",
+        "ns": "ability"
+      },
+      "entry_key": "ability:小舞:献祭",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "00ea01794b3c4143b9f517fb3669a650",
+      "category": "fact",
+      "chapter_index": 574,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "水晶血龙参",
+        "value": "被小舞连汁带皮全部吞食，药效与相思断肠红相辅相成改造其身体",
+        "evidence": "连那干瘪下来的参体也都吃了下去",
+        "ns": "asset",
+        "related_keys": [
+          "asset:小舞:相思断肠红"
+        ]
+      },
+      "entry_key": "asset:小舞:水晶血龙参",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "33540613180a4f9097267f5ed6aba190",
+      "category": "fact",
+      "chapter_index": 583,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "蝎子辫",
+        "value": "唐三学会为其编的蝎子辫，因长发过长拖地",
+        "evidence": "他为小舞编的蝎子辫也还算是能看了",
+        "ns": "asset"
+      },
+      "entry_key": "asset:小舞:蝎子辫",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "8eb17b561f8c45f38d6c0d04aa6ed52b",
+      "category": "relation",
+      "chapter_index": 585,
+      "payload": {
+        "subject": "宁荣荣",
+        "predicate": "小舞",
+        "value": "surface:姐妹;attitude:重逢激动、含泪守护;since:第532章重逢",
+        "evidence": "宁荣荣已经松开握住他的手，猛的扑了出去",
+        "ns": "rel"
+      },
+      "entry_key": "rel:宁荣荣:小舞",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "f39bff8aa7d14bf18507385d56c41385",
+      "category": "fact",
+      "chapter_index": 624,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "八宝如意软甲",
+        "value": "白色女款，紧贴皮肤，耐热性极强",
+        "evidence": "露出了里面白色的铠甲。正是那神器级的八宝如意软甲",
+        "ns": "asset",
+        "core_value": "白色女款，紧贴皮肤，耐热性极强",
+        "last_application": {
+          "val": "神器级软甲，护住小舞本体挡下金色光斩",
+          "chapter": 624
+        },
+        "applications": [
+          {
+            "chapter": 624,
+            "val": "神器级软甲，护住小舞本体挡下金色光斩"
+          }
+        ]
+      },
+      "entry_key": "asset:小舞:八宝如意软甲",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 3,
+      "status": "active"
+    },
+    {
+      "id": "af65fa5b5c944e5aae7081a3700708e7",
+      "category": "relation",
+      "chapter_index": 608,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "宁荣荣",
+        "value": "surface:同伴;attitude:依赖信任;since:第608章议事时交托照顾",
+        "evidence": "唐三就将小舞交给了宁荣荣暂时照顾",
+        "ns": "rel"
+      },
+      "entry_key": "rel:小舞:宁荣荣",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "f2607d4c02244426ac1f62bd3c5d6b25",
+      "category": "fact",
+      "chapter_index": 839,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "金丝戒指",
+        "value": "母亲阿银所留结婚礼物，蓝银皇金丝所化，戴于右手",
+        "evidence": "那是他们订婚的信物",
+        "ns": "asset",
+        "core_value": "母亲阿银所留结婚礼物，蓝银皇金丝所化，戴于右手",
+        "last_application": {
+          "val": "与唐三成对的蓝银皇金丝订婚戒指，此后真正象征彼此拥有",
+          "chapter": 839
+        },
+        "applications": [
+          {
+            "chapter": 839,
+            "val": "与唐三成对的蓝银皇金丝订婚戒指，此后真正象征彼此拥有"
+          }
+        ]
+      },
+      "entry_key": "asset:小舞:金丝戒指",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 3,
+      "status": "active"
+    },
+    {
+      "id": "0c2a93aa05a846f58adc2bfd40a1ad1f",
+      "category": "fact",
+      "chapter_index": 723,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "虚无",
+        "value": "第六魂环虚无效果：物理攻击免疫，能量攻击减伤五成",
+        "evidence": "虚无、爆杀八段摔",
+        "ns": "ability",
+        "core_value": "第六魂环虚无效果：物理攻击免疫，能量攻击减伤五成",
+        "last_application": {
+          "val": "灵魂暂时回归本体后可使用，减弱外界压力影响",
+          "chapter": 723
+        },
+        "applications": [
+          {
+            "chapter": 723,
+            "val": "灵魂暂时回归本体后可使用，减弱外界压力影响"
+          }
+        ]
+      },
+      "entry_key": "ability:小舞:虚无",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 3,
+      "status": "active"
+    },
+    {
+      "id": "3d2ba721d36a44168dc81b6b5c87dcc4",
+      "category": "relation",
+      "chapter_index": 682,
+      "payload": {
+        "subject": "紫珍珠",
+        "predicate": "小舞",
+        "value": "surface:觊觎;attitude:欲强娶;since:第682章救人上岛",
+        "evidence": "",
+        "ns": "rel"
+      },
+      "entry_key": "rel:紫珍珠:小舞",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "def2541668e04695b68a8d747331ef93",
+      "category": "fact",
+      "chapter_index": 902,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "相思断肠红",
+        "value": "仙品帝王药草，洗筋易髓改善肉体，助其承受力大增并附金红光芒",
+        "evidence": "在相思断肠红的作用下，也已经渐渐脱离了人类的范畴",
+        "ns": "ability",
+        "core_value": "仙品帝王药草，洗筋易髓改善肉体，助其承受力大增并附金红光芒",
+        "last_application": {
+          "val": "药力通达全身，身体渐离人类范畴进入神的级别，灵体合一",
+          "chapter": 902
+        },
+        "applications": [
+          {
+            "chapter": 706,
+            "val": "改造身体，经脉血液骨骼化为金色，坚硬且异常柔韧"
+          },
+          {
+            "chapter": 902,
+            "val": "药力通达全身，身体渐离人类范畴进入神的级别，灵体合一"
+          }
+        ]
+      },
+      "entry_key": "ability:小舞:相思断肠红",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 5,
+      "status": "active"
+    },
+    {
+      "id": "87afdcfb68614cc8a8762baf226fc776",
+      "category": "cognition",
+      "chapter_index": 706,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "灵魂锻炼猜想",
+        "value": "认为海神之光压力对灵魂有锻炼作用，锻炼后能附体更久",
+        "evidence": "灵魂得到锻炼后，以后应该能够附体更长时间",
+        "ns": "cog",
+        "type": "judgment"
+      },
+      "entry_key": "cog:小舞:灵魂锻炼猜想",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "0094d8389a1045b3a2930c4396d13c07",
+      "category": "fact",
+      "chapter_index": 749,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "灵魂之力",
+        "value": "经三考锻炼更凝练，每日可分次停留本体共两个时辰不受损",
+        "evidence": "小舞大概能有两个时辰的时间停留在本体之中",
+        "ns": "ability"
+      },
+      "entry_key": "ability:小舞:灵魂之力",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "a5e9cb83df1c482891b8f0e2976535cc",
+      "category": "fact",
+      "chapter_index": 797,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "海神九考",
+        "value": "考核仅为跟随唐三，无内容提示",
+        "evidence": "我的考核只是跟随你。可没有内容提示。",
+        "ns": "ability"
+      },
+      "entry_key": "ability:小舞:海神九考",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "65bbf867b8834d7196f677a09f9d76ab",
+      "category": "relation",
+      "chapter_index": 838,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "唐昊",
+        "value": "surface:公媳;attitude:敬重亲近，已改口称爸爸;since:第838章",
+        "evidence": "",
+        "ns": "rel"
+      },
+      "entry_key": "rel:小舞:唐昊",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "6bb6a2e3563b4c289ddd2a3ab76bc1c8",
+      "category": "fact",
+      "chapter_index": 846,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "头部魂骨",
+        "value": "五万年以上魂兽所出、适合小舞的头部魂骨，已由小舞吸收",
+        "evidence": "其中一块儿还是非常适合小舞的头部魂骨",
+        "ns": "asset"
+      },
+      "entry_key": "asset:小舞:头部魂骨",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "137354dc13af4a8d80c95097c739735c",
+      "category": "fact",
+      "chapter_index": 847,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "精神凝聚之魅惑头骨",
+        "value": "得自近六万年三眼魔狐的头骨魂骨，强化魅惑并附带一个实用技能",
+        "evidence": "名为精神凝聚之魅惑头骨",
+        "ns": "asset"
+      },
+      "entry_key": "asset:小舞:精神凝聚之魅惑头骨",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "1036bb63f02d4ed2bbea38eedcc17250",
+      "category": "fact",
+      "chapter_index": 847,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "瞬间转移",
+        "value": "战场生存核心手段之一，配合无敌金身与魅惑头骨技能，生存力仅次于唐三（子项：【无敌金身】第四魂技，周身金光令对方魂力护罩无从阻挡，并可甩辫缠敌；【魅惑】第二魂环技能，以粉红双眼令对手短暂眩晕失神）",
+        "evidence": "再加上她的瞬间转移、无敌金身这些技能",
+        "ns": "ability",
+        "core_value": "战场生存核心手段之一，配合无敌金身与魅惑头骨技能，生存力仅次于唐三",
+        "sub_items": {
+          "无敌金身": {
+            "val": "第四魂技，周身金光令对方魂力护罩无从阻挡，并可甩辫缠敌",
+            "chapter": 425,
+            "folded_from": "ability:小舞:无敌金身"
+          },
+          "魅惑": {
+            "val": "第二魂环技能，以粉红双眼令对手短暂眩晕失神",
+            "chapter": 847,
+            "folded_from": "ability:小舞:魅惑"
+          }
+        },
+        "folded_keys": [
+          "ability:小舞:无敌金身",
+          "ability:小舞:魅惑"
+        ]
+      },
+      "entry_key": "ability:小舞:瞬间转移",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "3236fcea5a284c6d97385efe8401fcab",
+      "category": "relation",
+      "chapter_index": 848,
+      "payload": {
+        "subject": "阿银",
+        "predicate": "小舞",
+        "value": "surface:母女;attitude:温柔慈爱，视如亲女;since:第848章认作女儿",
+        "evidence": "以后我就是你的妈妈",
+        "ns": "rel"
+      },
+      "entry_key": "rel:阿银:小舞",
+      "layer": "canonical",
+      "module": "rel",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "db35a268fcb34f4b9587f4760093ef53",
+      "category": "fact",
+      "chapter_index": 1017,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "佛怒唐莲",
+        "value": "楼高神匠制造、唐三从昊天宗归来后赠予防身的机括类暗器",
+        "evidence": "正是神匠楼高所制作的三枚佛怒唐莲中的第二枚",
+        "ns": "asset",
+        "core_value": "楼高神匠制造、唐三从昊天宗归来后赠予防身的机括类暗器",
+        "last_application": {
+          "val": "神匠楼高所制三枚中的第二枚，已在此役甩出",
+          "chapter": 1017
+        },
+        "applications": [
+          {
+            "chapter": 899,
+            "val": "唐门顶级暗器，楼高耗五年以命开光，仅三枚，现余两朵"
+          },
+          {
+            "chapter": 1017,
+            "val": "神匠楼高所制三枚中的第二枚，已在此役甩出"
+          }
+        ]
+      },
+      "entry_key": "asset:小舞:佛怒唐莲",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 5,
+      "status": "active"
+    },
+    {
+      "id": "f944ed7bdb5a4851bb72c29d3669d3d2",
+      "category": "fact",
+      "chapter_index": 890,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "佛怒唐莲",
+        "value": "唐门顶级暗器，触发金红色龙卷，极限破防，瞬间灭七十六名开启武魂真身的魂圣",
+        "evidence": "发出佛怒唐莲的小舞",
+        "ns": "ability"
+      },
+      "entry_key": "ability:小舞:佛怒唐莲",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "eb7b0a4bd6c04b1eb983d348d29506d9",
+      "category": "cognition",
+      "chapter_index": 950,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "唐三安危",
+        "value": "凭献祭反输的特殊联系感知到唐三有生命危险，他人不信",
+        "evidence": "我能感觉到，哥有生命危险",
+        "ns": "cog",
+        "type": "judgment",
+        "related_keys": [
+          "ability:小舞:献祭"
+        ]
+      },
+      "entry_key": "cog:小舞:唐三安危",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "48740a1b3cab4a90882b81b75615ba00",
+      "category": "cognition",
+      "chapter_index": 953,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "魔鲸王实力",
+        "value": "判断深海魔鲸王能量深不可测，修为可能超越十万年魂兽范畴",
+        "evidence": "它的修为，很可能已经超越了十万年魂兽的范畴",
+        "ns": "cog",
+        "type": "judgment"
+      },
+      "entry_key": "cog:小舞:魔鲸王实力",
+      "layer": "canonical",
+      "module": "cog",
+      "info_type": "rule",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "7da2bf77100140f2b2f279620df759b3",
+      "category": "fact",
+      "chapter_index": 1006,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "神赐魂环",
+        "value": "三枚金色神赐魂环，漂浮于身前未取",
+        "evidence": "小舞微微一笑，将自己的最后一枚神赐魂环递给唐三",
+        "ns": "asset",
+        "core_value": "三枚金色神赐魂环，漂浮于身前未取",
+        "last_application": {
+          "val": "最后一枚神赐魂环已转赠吉祥",
+          "chapter": 1006
+        },
+        "applications": [
+          {
+            "chapter": 1006,
+            "val": "最后一枚神赐魂环已转赠吉祥"
+          }
+        ],
+        "related_keys": [
+          "ability:小舞:神赐魂环"
+        ]
+      },
+      "entry_key": "asset:小舞:神赐魂环",
+      "layer": "canonical",
+      "module": "asset",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 3,
+      "status": "active"
+    },
+    {
+      "id": "7dbdbe6464e74f1a8a943383a16fbc0d",
+      "category": "fact",
+      "chapter_index": 1004,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "神赐魂环",
+        "value": "奖励叠加共获三枚，已用两枚，第二枚将修为推至巅峰",
+        "evidence": "小舞体内的神赐魂环能量完全吸收",
+        "ns": "ability",
+        "core_value": "奖励叠加共获三枚，已用两枚，第二枚将修为推至巅峰",
+        "last_application": {
+          "val": "血红色魂环，第九位，能量被完全吸收无浪费",
+          "chapter": 1004
+        },
+        "applications": [
+          {
+            "chapter": 1004,
+            "val": "血红色魂环，第九位，能量被完全吸收无浪费"
+          }
+        ]
+      },
+      "entry_key": "ability:小舞:神赐魂环",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 3,
+      "status": "active"
+    },
+    {
+      "id": "caad6f554baa4216a236bb6261121ea1",
+      "category": "fact",
+      "chapter_index": 1005,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "修罗神之力",
+        "value": "修罗神之力融入经脉，肌肤浮现暗红魔纹，冰冷杀戮之气内蕴",
+        "evidence": "融入小舞体内经脉之后，立刻就与小舞的经脉进行了一个融合的过程",
+        "ns": "ability"
+      },
+      "entry_key": "ability:小舞:修罗神之力",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    },
+    {
+      "id": "e444548a8c454acfa8e8eb455858663f",
+      "category": "fact",
+      "chapter_index": 1052,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "修罗神力",
+        "value": "修罗领域能量融入体内，经脉血肉转暗红并受神力滋润，疑为修罗神传承前兆",
+        "evidence": "小舞体内的修罗神力自行发动",
+        "ns": "ability",
+        "core_value": "修罗领域能量融入体内，经脉血肉转暗红并受神力滋润，疑为修罗神传承前兆",
+        "last_application": {
+          "val": "体内修罗神力可自行发动并释放护体",
+          "chapter": 1052
+        },
+        "applications": [
+          {
+            "chapter": 1047,
+            "val": "小舞体内沉寂的修罗之力被天使圣剑触发，化为血色红光漩涡，可净化罗刹神力并反震神级攻击"
+          },
+          {
+            "chapter": 1052,
+            "val": "体内修罗神力可自行发动并释放护体"
+          }
+        ]
+      },
+      "entry_key": "ability:小舞:修罗神力",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 5,
+      "status": "active"
+    },
+    {
+      "id": "8ecdc91d96824490a4fdd599d70a304a",
+      "category": "fact",
+      "chapter_index": 1018,
+      "payload": {
+        "subject": "小舞",
+        "predicate": "唐门暗器",
+        "value": "孔雀翎：单体针类群发暗器，含穿骨针、雷火针、破甲针等，多带破罡与剧毒爆炸效果（子项：【穿骨针】孔雀翎：单体针类群发暗器，含穿骨针、雷火针、破甲针等，多带破罡与剧毒爆炸效果；【雷火针】孔雀翎：单体针类群发暗器，含穿骨针、雷火针、破甲针等，多带破罡与剧毒爆炸效果；【破甲针】孔雀翎：单体针类群发暗器，含穿骨针、雷火针、破甲针等，多带破罡与剧毒爆炸效果）",
+        "evidence": "孔雀翎射出的，是各种各样的特质针类暗器",
+        "ns": "ability",
+        "core_value": "孔雀翎：单体针类群发暗器，含穿骨针、雷火针、破甲针等，多带破罡与剧毒爆炸效果",
+        "sub_items": {
+          "穿骨针": {
+            "val": "孔雀翎：单体针类群发暗器，含穿骨针、雷火针、破甲针等，多带破罡与剧毒爆炸效果",
+            "chapter": 1018
+          },
+          "雷火针": {
+            "val": "孔雀翎：单体针类群发暗器，含穿骨针、雷火针、破甲针等，多带破罡与剧毒爆炸效果",
+            "chapter": 1018
+          },
+          "破甲针": {
+            "val": "孔雀翎：单体针类群发暗器，含穿骨针、雷火针、破甲针等，多带破罡与剧毒爆炸效果",
+            "chapter": 1018
+          }
+        }
+      },
+      "entry_key": "ability:小舞:唐门暗器",
+      "layer": "canonical",
+      "module": "ability",
+      "info_type": "dynamic",
+      "origin": "replay",
+      "revision": 1,
+      "status": "active"
+    }
+  ],
+  "related": [],
+  "events": [
+    {
+      "name": "小舞来投七舍",
+      "chapter": 24,
+      "participants": [
+        "唐三",
+        "王圣",
+        "小舞"
+      ],
+      "cause": "一位手捧新校服的女孩到七舍门前询问这里是不是七舍。",
+      "narrative": "众男孩看直了眼，唐三低声问王圣能否男女混住，王圣解释学校宿舍不分性别、到中级魂师学院才分开，并怂恿新老大给她下马威；唐三不愿欺负女孩，只得起身自我介绍，把“老大”改称“舍长”。",
+      "outcome": "女孩自报姓名小舞，唐三与她互通武魂为蓝银草和兔。",
+      "tag": "progression",
+      "evidence": "你们好，我叫小舞，跳舞的舞",
+      "source_document_id": "4306b91e1f70406b83f57a6023cd27a7"
+    },
+    {
+      "name": "舍长切磋",
+      "chapter": 24,
+      "participants": [
+        "唐三",
+        "小舞",
+        "王圣"
+      ],
+      "cause": "唐三为保留七舍新工读生展示武魂实力的规矩，提出与小舞切磋。",
+      "narrative": "小舞确认后兴奋应战，右腿屈膝弹踢唐三下巴，速度极快；唐三侧闪并抓她脚腕、以铁山靠肩撞，本想控制分寸；不料抓脚腕时手中一滑失手，小舞踢空的腿横搭上他肩膀，双手一挡、右脚借力，另一条腿也攀上他另一侧肩头。",
+      "outcome": "唐三势在必得的一抓落空，反被小舞双腿缠上双肩，局面出乎他的预料。",
+      "tag": "cliffhanger",
+      "evidence": "突然觉得手中一滑，势在必得的一抓竟然失手了",
+      "source_document_id": "4306b91e1f70406b83f57a6023cd27a7"
+    },
+    {
+      "name": "小舞以柔技摔唐三",
+      "chapter": 25,
+      "participants": [
+        "小舞",
+        "唐三"
+      ],
+      "cause": "小舞作为新来的工读生要争宿舍老大之位，直接向现任老大唐三出手。",
+      "narrative": "小舞双腿缠上唐三脖颈，上身后仰、双掌撑地，借身体柔软与腿部发力把唐三向后摔出；唐三因从未与女孩交手，被小腿肌肤的滑腻感扰乱了反应，又怕硬扛扭伤脖子，只能任由被摔。",
+      "outcome": "唐三认输，承认小舞手下留情，小舞成为七舍新舍长。",
+      "tag": "conflict",
+      "evidence": "我这个叫柔技。利用身体的柔软和坚韧发动的技能。",
+      "source_document_id": "9fe7309f5d3c408895862fbfdb2e2dbe"
+    },
+    {
+      "name": "唐三询问柔技原理",
+      "chapter": 25,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "唐三对从未见过的摔法感到好奇，败后向小舞请教。",
+      "narrative": "唐三脸微红认输并询问技巧名目，小舞笑吟吟解释这是利用身体柔软和坚韧发动的柔技；唐三暗自将此与父亲抡锤的小腿发力方式作比较。",
+      "outcome": "唐三认识到柔技的危险与高效，也接受了自己当老大时间最短的事实。",
+      "tag": "reveal",
+      "evidence": "我输了，能不能告诉我，你刚才用的是什么技巧？",
+      "source_document_id": "9fe7309f5d3c408895862fbfdb2e2dbe"
+    },
+    {
+      "name": "王圣介绍学院情况",
+      "chapter": 25,
+      "participants": [
+        "王圣",
+        "小舞",
+        "唐三"
+      ],
+      "cause": "小舞当上舍长后询问学院情况，众人被刚才的摔技震慑不敢开口。",
+      "narrative": "王圣站出来说明工读生负责打扫换取伙食费、学院六个年级各一班、上午上文化知识与武魂两堂课、下午自行修炼，并介绍自己武魂是战虎、魂力九级。",
+      "outcome": "小舞与唐三了解到学院作息与工读生制度，小舞顺势询问唐三魂力。",
+      "tag": "progression",
+      "evidence": "我们这些工读生其实就是负责打扫学院",
+      "source_document_id": "9fe7309f5d3c408895862fbfdb2e2dbe"
+    },
+    {
+      "name": "唐三透露先天满魂力",
+      "chapter": 25,
+      "participants": [
+        "唐三",
+        "小舞",
+        "王圣"
+      ],
+      "cause": "小舞感觉唐三力量很强，当面询问他的魂力等级。",
+      "narrative": "唐三不隐瞒，坦言自己是先天满魂力、武魂为蓝银草；学员们惊呼，王圣则自我安慰，认为等大家都获得魂环后自己的战虎必胜蓝银草。",
+      "outcome": "小舞与众人得知唐三先天满魂力，王圣重拾信心。",
+      "tag": "reveal",
+      "evidence": "我是先天满魂力。所以力量比较强。",
+      "source_document_id": "9fe7309f5d3c408895862fbfdb2e2dbe"
+    },
+    {
+      "name": "墨老师送来大师的被褥",
+      "chapter": 25,
+      "participants": [
+        "墨痕",
+        "唐三",
+        "小舞"
+      ],
+      "cause": "新工读生入住，墨老师进宿舍点名找唐三。",
+      "narrative": "墨老师自报姓名，把大师为唐三准备的新被褥和枕头交给唐三，唐三感受到大师考虑周全。",
+      "outcome": "唐三领到大师所赠崭新被褥，与大师的师徒情谊进一步体现。",
+      "tag": "bonding",
+      "evidence": "这是大师给你的被褥。",
+      "source_document_id": "9fe7309f5d3c408895862fbfdb2e2dbe"
+    },
+    {
+      "name": "墨痕分配工读任务",
+      "chapter": 26,
+      "participants": [
+        "墨痕",
+        "唐三",
+        "小舞",
+        "王圣"
+      ],
+      "cause": "新生入学后需安排工读生岗位职责",
+      "narrative": "墨痕交代唐三和小舞负责操场南边花园打扫，每日十铜魂币，杂物须清理干净否则扣薪，怠工可勒令退学；并说明明天开学典礼、后天正式上课及抽查安排，随后让王圣给新人讲规矩",
+      "outcome": "唐三与小舞明确了工作与学业时间安排，知晓奖惩条例",
+      "tag": "progression",
+      "evidence": "你们以后就负责操场南边花园的打扫吧",
+      "source_document_id": "68e0df8b00944a1a9aad0cb47a4239e5"
+    },
+    {
+      "name": "被褥分配与床位并合",
+      "chapter": 26,
+      "participants": [
+        "唐三",
+        "小舞",
+        "王圣"
+      ],
+      "cause": "小舞没有像样的铺盖，见唐三的被褥大方厚实",
+      "narrative": "小舞先拒绝被称为老大，自定称呼为小舞姐；又向唐三提出合用被褥，把两张床并在一起，用包袱在床缝划出边界；唐三以男女授受不亲推拒，被小舞一句噎住，仍推床过去，见有了分界线反而松了口气",
+      "outcome": "两人床位并合、被褥共用并以包袱为界，小舞确立老大称呼",
+      "tag": "bonding",
+      "evidence": "我们就把床并在一起，我们不就都有的用了",
+      "source_document_id": "68e0df8b00944a1a9aad0cb47a4239e5"
+    },
+    {
+      "name": "食堂午饭前的伙食费",
+      "chapter": 26,
+      "participants": [
+        "唐三",
+        "小舞",
+        "王圣"
+      ],
+      "cause": "王圣招呼众人去食堂吃午饭",
+      "narrative": "唐三因家贫推辞，自备粗饼果腹；小舞一听吃饭要花魂币脸色凝固；王圣看出二人囊中羞涩，主动提出这两天伙食费算他的，并宽慰唐三有钱再请，唐三迟疑后答应",
+      "outcome": "王圣垫付唐三小舞两天伙食费，一行十一人同往食堂",
+      "tag": "bonding",
+      "evidence": "这两天你们的伙食费算我的",
+      "source_document_id": "68e0df8b00944a1a9aad0cb47a4239e5"
+    },
+    {
+      "name": "食堂二楼挑衅",
+      "chapter": 27,
+      "participants": [
+        "唐三",
+        "小舞",
+        "王圣"
+      ],
+      "cause": "七舍工读生进食堂吃饭，高年级学员站在楼梯上出言羞辱穷鬼。",
+      "narrative": "高年级学员摇着手指嘲讽工读生只配在一楼吃饭，小舞当即顶撞回去；对方见到小舞容貌后改口放过王圣，带人上二楼；小舞要追，被唐三拉住。",
+      "outcome": "双方未动手，高年级学员上二楼就餐，工读生留在一楼，小舞对唐三的隐忍表示鄙夷。",
+      "tag": "conflict",
+      "evidence": "穷鬼就是穷鬼，恐怕永远也不能到二楼吃饭。",
+      "source_document_id": "a2431e8f0d394165ae31bf21d8888b7d"
+    },
+    {
+      "name": "王圣贬大师",
+      "chapter": 27,
+      "participants": [
+        "唐三",
+        "王圣",
+        "小舞"
+      ],
+      "cause": "王圣得知唐三拜大师为师，随口评价大师实力不济、是吃白食的。",
+      "narrative": "王圣说大师只是客卿、年近五十仍未突破大魂师、武魂仅二十九级；唐三抬头严肃警告他不得妄评老师，并谢绝其请客。",
+      "outcome": "唐三转身离开食堂，王圣愣在原地懊恼，小舞与其他人不解其反应。",
+      "tag": "conflict",
+      "evidence": "请你不要妄自评价我的老师。",
+      "source_document_id": "a2431e8f0d394165ae31bf21d8888b7d"
+    },
+    {
+      "name": "小舞越界叫醒与出行请假",
+      "chapter": 30,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "唐三白天赶路疲惫睡下，小舞趴在两床间的分界线上把他叫醒。",
+      "narrative": "小舞笑称自己越界无妨、唐三却不能越界；唐三顺势说明自己明天要随老师出去获取魂环、归期不定。其他工读生闻言皆露羡慕，小舞则先抱怨上学前就走、又担心工读生工作全落到自己头上。",
+      "outcome": "唐三答应回来后由他承担本学期剩余工作、工钱仍分一半，小舞这才应下。",
+      "tag": "bonding",
+      "evidence": "我是女孩子，你应该让着我",
+      "source_document_id": "ef0a30d22a5f4790976a1c661e6af61b"
+    },
+    {
+      "name": "工读生夜修与结伴出舍",
+      "chapter": 30,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "天色暗下后工读生各自上床修炼魂力，小舞却闲不住，拉唐三出去转转。",
+      "narrative": "唐三观察工读生修炼姿势与自己打坐相近、周身有淡淡魂力波动；自己玄天功已到瓶颈、紫极魔瞳只能清晨练，拗不过小舞催促便随她走出宿舍。",
+      "outcome": "两人在清凉爽朗、星斗高悬的夜色中离开宿舍外出。",
+      "tag": "progression",
+      "evidence": "天空很清朗，星斗高悬",
+      "source_document_id": "ef0a30d22a5f4790976a1c661e6af61b"
+    },
+    {
+      "name": "夜约再战",
+      "chapter": 31,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "小舞白天靠抢先出手胜了唐三，觉得胜之不武，把唐三拉出宿舍要再打一场。",
+      "narrative": "小舞先让唐三准备好，随后装作走近，不用腿攻，而是突然甩起蝎子辫缠向唐三脖子；唐三后退并抬手想绞住发辫，小舞却仰头让辫子越过他手掌，双手柔软地缠上来，连另一只手和辫子一起锁向他的双臂和脖子；唐三仰头用铁板桥闪避，并运起玄天功只出五成力怕伤她，小舞却趁机松手，借腰力把他掀翻。",
+      "outcome": "唐三仰面摔倒，被小舞跨坐压住、扣住双肩关节，双臂酸麻，玄天功运行路线受阻，无法挣脱。",
+      "tag": "conflict",
+      "evidence": "噗通，唐三仰面摔倒在地",
+      "source_document_id": "66af98a820e54ae3965418ee5e6fffaa"
+    },
+    {
+      "name": "不服与赖账",
+      "chapter": 31,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "唐三两度被摔倒，心中不服，要求再来。",
+      "narrative": "小舞得意地问他服不服、还愿不愿意再来，却说不给机会，除非他自己先挣脱；唐三肩关节被扣、功力受制，明知挣脱不了仍不肯认输。",
+      "outcome": "两人僵持在跨坐压制的姿势上，谁也没让步。",
+      "tag": "bonding",
+      "evidence": "你还要啊？可我不给你机会。",
+      "source_document_id": "66af98a820e54ae3965418ee5e6fffaa"
+    },
+    {
+      "name": "女老师撞见",
+      "chapter": 31,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "两人一躺一坐的姿势被路过的女老师看见。",
+      "narrative": "女老师怒气冲冲走来训斥，小舞脸红跳起，唐三翻身爬起；唐三想以男孩身份先解释，小舞却抢着说是切磋。",
+      "outcome": "事件被老师介入打断，小舞把这场比斗定性为切磋。",
+      "tag": "setback",
+      "evidence": "老师，我们是在切磋。",
+      "source_document_id": "66af98a820e54ae3965418ee5e6fffaa"
+    },
+    {
+      "name": "女老师训斥唐三四与小舞",
+      "chapter": 32,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "唐三与小舞在操场上躺地切磋，被路过的女老师撞见，误以为两人打情骂俏",
+      "narrative": "女老师连声训斥，质问两人家长如何教育，认定他们是今年一年级新生学人打情骂俏；唐三辩称在切磋魂技，小舞也点头附和，两人异口同声拒绝去教务处，唐三更提出当场演示",
+      "outcome": "女老师仍不信一年级生会魂技，把演示要求当成进一步挑衅，局面僵住，小舞主动站出来要跟老师切磋",
+      "tag": "conflict",
+      "evidence": "走，跟我到教务处去。",
+      "source_document_id": "3effd4bf566b43a49e3d799228075f8a"
+    },
+    {
+      "name": "小舞跃起制伏女老师",
+      "chapter": 32,
+      "participants": [
+        "小舞",
+        "唐三"
+      ],
+      "cause": "小舞为证明自己确有魂技，主动提出与女老师切磋",
+      "narrative": "小舞弹身跃起一米多高直扑女老师，女老师抬手格挡，双手反被小舞双臂绞住，蝎子辫又缠上她的脖子，双腿蹬中她的小腹并后仰拉拽，白光隐现下把女老师甩出三米多远摔在地上；唐三在旁边暗笑，料定老师要吃亏",
+      "outcome": "女老师摔得七荤八素，运魂力才爬起来，看着小舞一脸无辜的样子，惊疑不定",
+      "tag": "conflict",
+      "evidence": "小舞走到那女老师身边，大眼睛眨了眨，一脸无辜的表情",
+      "source_document_id": "3effd4bf566b43a49e3d799228075f8a"
+    },
+    {
+      "name": "女老师忌惮来历退走",
+      "chapter": 32,
+      "participants": [
+        "小舞",
+        "唐三"
+      ],
+      "cause": "女老师亲身吃了亏，确认小舞用的是魂技而非普通技巧",
+      "narrative": "女老师回想小舞交手时双手异常柔韧、年纪又小，判断她背后可能有魂师宗门背景，自己只是平民出身的大魂师，不敢得罪，便只交代以后切磋要有老师在场保护，灰头土脸地离开，心里决定明天查小舞来历",
+      "outcome": "冲突以老师退让收场，唐三与小舞留在操场，隐患是老师要追查小舞出身",
+      "tag": "setback",
+      "evidence": "以后切磋不要在操场上，要有老师在旁保护，知道了没有？",
+      "source_document_id": "3effd4bf566b43a49e3d799228075f8a"
+    },
+    {
+      "name": "唐三追问兔蹬鹰再启切磋",
+      "chapter": 32,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "老师走后，唐三对小舞刚才那招的威力感到好奇，开口询问",
+      "narrative": "小舞得意地说明那是自己最得意的技巧兔蹬鹰，还称已留了手，随即警觉地反问唐三是不是想好后招对付她；唐三说她以小人之心度君子之腹，小舞被激怒，提出继续切磋，唐三勾手指应战，小舞回手一掌拍来，唐三吸取前两次教训急速后退拉开距离",
+      "outcome": "两人再度交手，唐三改为拉开距离应对小舞的近战",
+      "tag": "progression",
+      "evidence": "那叫兔蹬鹰，可是我最得意的技巧。",
+      "source_document_id": "3effd4bf566b43a49e3d799228075f8a"
+    },
+    {
+      "name": "操场切磋：鬼影迷踪避柔技",
+      "chapter": 33,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "小舞不服气，提出比速度，扑向唐三想用柔技摔倒他。",
+      "narrative": "唐三以紫极魔瞳放慢小舞动作，脚踏鬼影迷踪不断滑步闪避，小舞加速追击却始终无法近身，气喘后停手抗议只躲不攻。",
+      "outcome": "小舞追不上唐三，改口指责他耍赖，要求唐三主动攻击。",
+      "tag": "progression",
+      "evidence": "“喂，你这是耍赖。”",
+      "source_document_id": "a5f817ad68c44799bce1b70ce082851b"
+    },
+    {
+      "name": "石子劳燕分飞初试暗器",
+      "chapter": 33,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "小舞要求唐三有本事就攻击，唐三捡起石头应战。",
+      "narrative": "唐三先喊打左肩飞出一石，又同时掷出三石；小舞以为三石同向、不退反进，结果三石急转弧线分击右肩与双腿，她来不及反应被打中。",
+      "outcome": "小舞被石子打疼，恼怒指责唐三用石头打人；唐三宣布这次是她输了。",
+      "tag": "conflict",
+      "evidence": "“打你右肩、左小腿、右小腿。”",
+      "source_document_id": "a5f817ad68c44799bce1b70ce082851b"
+    },
+    {
+      "name": "切磋持续至深夜",
+      "chapter": 33,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "小舞不认输，坚持再来。",
+      "narrative": "两人继续长时间切磋，直到都累得够呛，当夜同床也没有别的动静。",
+      "outcome": "次日唐三仍回味打移动靶的手感，与小舞的切磋告一段落。",
+      "tag": "bonding",
+      "evidence": "“小舞，你还要啊！那就来吧……”",
+      "source_document_id": "a5f817ad68c44799bce1b70ce082851b"
+    },
+    {
+      "name": "后山树林对峙",
+      "chapter": 47,
+      "participants": [
+        "唐三",
+        "小舞",
+        "王圣"
+      ],
+      "cause": "小舞率全体工读生与六年级萧老大一方二十多名高年级学员对峙。",
+      "narrative": "树林里剑拔弩张，萧老大身材高大、神情轻蔑，嘲讽小舞的武魂是兔子，劝她后悔还来得及。",
+      "outcome": "双方尚未动手，唐三赶到现场目睹对峙。",
+      "tag": "cliffhanger",
+      "evidence": "小丫头，你现在后悔还来得及",
+      "source_document_id": "7c44c2ee879c47d0ac011de96dd79833"
+    },
+    {
+      "name": "小舞向萧老大提出挑战",
+      "chapter": 48,
+      "participants": [
+        "小舞",
+        "萧老大",
+        "王圣"
+      ],
+      "cause": "王圣长期受萧老大及其手下欺压，小舞作为工读生新带头人，当众向学员老大萧老大发起挑战。",
+      "narrative": "萧老大故作潇洒大笑，强调自己在诺丁城与学院中的地位，轻视小舞；小舞不耐烦地追问比法。萧老大设计出十人对十人、胜者继续迎战下一人的车轮战规则，意在用高年级学员轮流消耗工读生。王圣看出其中算计想阻止，小舞却已爽快答应。",
+      "outcome": "双方敲定车轮决战规则，萧老大一方先派出高年级学员柳龙出场。",
+      "tag": "conflict",
+      "evidence": "轮流出场，出场者只要胜了，就可以继续与下一个对手交手。",
+      "source_document_id": "3f7c7ed8dbf149c78e76bf96328a389e"
+    },
+    {
+      "name": "王圣对战柳龙",
+      "chapter": 48,
+      "participants": [
+        "王圣",
+        "柳龙",
+        "小舞"
+      ],
+      "cause": "萧老大按约定派出柳龙打头阵，王圣主动请缨先上，想替工读生顶住第一场。",
+      "narrative": "柳龙亮出两米多长的长棍武魂，挥棍砸下；王圣以魂力护臂硬架，手臂被砸出血痕。王圣抓住棍身想近身，柳龙让棍端消失再前点，正中王圣胸口将其顶飞。王圣屡次虎吼起身反扑，却因没有魂环、无法武魂附体、敏捷不足，被长棍一寸长一寸强地压制，完全处在下风。",
+      "outcome": "王圣虽抗击打能力强、暂时未被击倒，但被柳龙彻底压制，工读生一方首战形势不利。",
+      "tag": "setback",
+      "evidence": "被对方利用一寸长一寸强的特性，打的毫无还手之力。",
+      "source_document_id": "3f7c7ed8dbf149c78e76bf96328a389e"
+    },
+    {
+      "name": "唐三归来观战",
+      "chapter": 48,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "唐三翻过学院后山回来，看到树林中双方对峙的景象，悄然来到小舞身边。",
+      "narrative": "唐三身材不高，未被萧老大一方察觉，他低声向小舞点出王圣正面对抗难以近身的问题。小舞惊喜地发现他回来；唐三欲言又止，被小舞点破后，他认可挑战方式能一劳永逸，只怪小舞没等他回来再提挑战。",
+      "outcome": "唐三归队并看清战局，成为小舞身边的助力与参谋。",
+      "tag": "bonding",
+      "evidence": "小三，你回来了。",
+      "source_document_id": "3f7c7ed8dbf149c78e76bf96328a389e"
+    },
+    {
+      "name": "小舞怒诉萧老大挑衅",
+      "chapter": 49,
+      "participants": [
+        "小舞",
+        "唐三"
+      ],
+      "cause": "萧老大一方上门欺压工读生，扬言要收小舞做宠物兔",
+      "narrative": "小舞一见唐三回来就瞪他，抱怨他迟迟不归，并转述萧老大要她做宠物兔的话，表明不能再忍；唐三皱眉，暗下决定教训对方，手指在腰间一抹准备出手",
+      "outcome": "唐三确定介入决斗，小舞与他的怒气转为对萧老大一方的正面应战",
+      "tag": "conflict",
+      "evidence": "那个什么萧老大的王八蛋说让我做他的宠物兔",
+      "source_document_id": "f517bc8b98bb4780a302f727cd8bf0ad"
+    },
+    {
+      "name": "王圣对柳龙逆转取胜",
+      "chapter": 49,
+      "participants": [
+        "王圣",
+        "柳龙",
+        "唐三",
+        "小舞",
+        "萧老大"
+      ],
+      "cause": "第一场决斗中王圣魂力将尽，柳龙持棍压制并欲以三棍终结",
+      "narrative": "王圣硬顶第一棍扑近，柳龙双手恰似被蚊子叮了一下、攻击缓了一缓，后两棍落空；王圣以虎爪拍飞柳龙、虎尾鞭将其砸地，柳龙昏厥——实为唐三暗中弹出三颗石子限制柳龙",
+      "outcome": "王圣获胜，工读生先下一城，萧老大一方被迫急救柳龙",
+      "tag": "progression",
+      "evidence": "如果不是唐三悄悄的弹出三颗小石子，限制了柳龙的攻击",
+      "source_document_id": "f517bc8b98bb4780a302f727cd8bf0ad"
+    },
+    {
+      "name": "凌风登场唐三应战",
+      "chapter": 49,
+      "participants": [
+        "萧老大",
+        "凌风",
+        "唐三",
+        "小舞",
+        "王圣"
+      ],
+      "cause": "萧老大输掉第一场，改派高年级敏捷型魂士凌风出战",
+      "narrative": "小舞看出凌风克制消耗过大的王圣，唐三低声请战替换；凌风向唐三确认工读生身份后腾空滑翔两米扑来，途中强行翻身绕到唐三背后双臂劈向脖子，唐三始终不动，以不变应万变",
+      "outcome": "唐三与凌风的决斗开打，胜负未分，局势悬于唐三的静观之策",
+      "tag": "cliffhanger",
+      "evidence": "面对能力未知的对手，以不变应万变，是最好的选择。",
+      "source_document_id": "f517bc8b98bb4780a302f727cd8bf0ad"
+    },
+    {
+      "name": "唐三一脚踢昏凌风",
+      "chapter": 50,
+      "participants": [
+        "唐三",
+        "凌风",
+        "小舞",
+        "王圣"
+      ],
+      "cause": "萧老大一方的高年级学员凌风主动跳到唐三上方，想靠空中变招的突然性一击制服这个看似只有一、二年级的学员，从而逼小舞出手。",
+      "narrative": "凌风在空中变换身形、双掌下切合拢直取唐三脖颈，唐三却不回头，一记凤点头闪开，上身前伏同时右腿如折断般向背后甩起，以后跟命中凌风下巴；凌风在空中连续后空翻仍被踢得脱臼昏厥，摔出数米。这一脚还未催动内力，靠的是第一魂环带来的速度与唐门弟子的敏锐反应。",
+      "outcome": "凌风重伤昏厥，萧老大一方士气大跌，唐三收腿淡然道“下一个”，小舞则察觉唐三战斗时出手远比平日凌厉。",
+      "tag": "conflict",
+      "evidence": "唐三的脚后跟亲密的接触在凌风的下巴上",
+      "source_document_id": "8a4deecdfe1a4236a52a5de528faa91d"
+    },
+    {
+      "name": "唐三以蛇毒威慑萧尘宇认输",
+      "chapter": 52,
+      "participants": [
+        "唐三",
+        "萧尘宇",
+        "小舞"
+      ],
+      "cause": "萧尘宇在败给小舞后约定以决斗定老大之位，唐三以蓝银草将他制住，战局仍未收场",
+      "narrative": "唐三走到萧尘宇面前，说明自己的第一魂环是曼陀罗蛇，蓝银草因此兼具坚韧与毒性，并明确表示不会解毒；他背后又升起十余根蓝银草，如同群蛇欲扑。萧尘宇的手下因畏惧蛇毒接连后退，只有十二岁的萧尘宇也乱了方寸，当即喊出认输",
+      "outcome": "萧尘宇认输，蓝银草撤去，唐三恢复温和微笑，并提醒他按先前与小舞的约定办",
+      "tag": "conflict",
+      "evidence": "别放蛇毒。我认输了。",
+      "source_document_id": "3ab8e27ba9764d28ad1ac2f4132ac524"
+    },
+    {
+      "name": "小舞亮出兔武魂确立大姐头地位",
+      "chapter": 52,
+      "participants": [
+        "小舞",
+        "萧尘宇",
+        "唐三"
+      ],
+      "cause": "萧尘宇认输后不清楚该认谁当老大，唐三则表示自己打不过小舞，舍长之位本属小舞",
+      "narrative": "小舞走到唐三身边，摆出大姐头架势夸他表现不错，随后转向萧尘宇自我介绍。她释放出红色魂力，眼睛转红、兔耳生出白毛，脚下升起与唐三相同的百年黄环，说明自己是十二级一环战魂师。萧尘宇拍额表示服气，招呼众人行礼",
+      "outcome": "萧尘宇与高年级学员认小舞为诺丁初级魂师学院的大姐大，小舞当众坐实一年级魂师身份",
+      "tag": "reveal",
+      "evidence": "小舞姐，我服了。",
+      "source_document_id": "3ab8e27ba9764d28ad1ac2f4132ac524"
+    },
+    {
+      "name": "唐三识破小舞真身",
+      "chapter": 52,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "小舞那句“就允许你是先天满魂力，我就不行么”让唐三从思绪中惊醒，重新细看小舞",
+      "narrative": "唐三抬手摸了摸小舞柔软的兔耳，感慨她原来真是兔子；兔耳敏感，小舞顿时脸红，抬手要打，唐三却飞快跑开，把善后留给小舞",
+      "outcome": "唐三确认小舞同样是先天满魂力的兔子武魂魂师，两人以打闹收场，小舞留下处理收尾",
+      "tag": "bonding",
+      "evidence": "小舞，原来你真的是个兔子。",
+      "source_document_id": "3ab8e27ba9764d28ad1ac2f4132ac524"
+    },
+    {
+      "name": "工读生清扫免除",
+      "chapter": 55,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "唐三信守承诺，回来便要小舞带他去打扫",
+      "narrative": "小舞得意地告知，她让小舞姐的名头发挥了作用，萧尘宇已找人安排所有工读生的工作，不用打扫却照样拿工资，算是便宜了唐三",
+      "outcome": "唐三免去打扫任务，笑称小舞已是整个诺丁学院的小舞姐",
+      "tag": "progression",
+      "evidence": "以后都不用打扫了",
+      "source_document_id": "f4650b7d1da742e08ce849e857fc07cc"
+    },
+    {
+      "name": "魂师注册的消息",
+      "chapter": 55,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "小舞好奇他在武魂殿鉴定的结果",
+      "narrative": "小舞抱膝问起，唐三笑着回答已成，并将成为魂师的消息告诉了她",
+      "outcome": "唐三确认自己已是魂师，消息传回宿舍",
+      "tag": "progression",
+      "evidence": "我现在已经是魂师了",
+      "source_document_id": "f4650b7d1da742e08ce849e857fc07cc"
+    },
+    {
+      "name": "小舞兴冲冲去注册魂师",
+      "chapter": 56,
+      "participants": [
+        "唐三",
+        "小舞"
+      ],
+      "cause": "萧尘宇说以后工读生伙食费都算他的，小舞从唐三口中得知魂师每月有一个金魂币补贴，又想起今天是月末。",
+      "narrative": "小舞跳下床就往外跑，唐三问她干什么去，她说要去注册魂师挣金币；唐三提醒不用这么急，又喊她穿上鞋再去，小舞愣了一下还是风风火火走了。唐三在背后暗笑武魂殿的马修诺又要震惊一回。",
+      "outcome": "小舞独自赶去武魂殿注册魂师，唐三留在七舍，心里认定兽武魂的小舞先天条件比自己这个伪满魂力更好。",
+      "tag": "progression",
+      "evidence": "我也去注册魂师啊，一个金魂币，能买多少好吃的啊。",
+      "source_document_id": "35f05976b2194e4b88351ed0ae7bdefb"
+    },
+    {
+      "name": "唐三的学院与打工日常",
+      "chapter": 58,
+      "participants": [
+        "唐三",
+        "玉小刚",
+        "小舞"
+      ],
+      "cause": "唐三入学后需在学院课程、大师教导与铁匠铺打工之间安排时间",
+      "narrative": "唐三发现学院课程远不如大师的教导有用，研读大师所赠魂力修炼手稿后认为其思路近似内力运行却不及玄天功；每日晨修紫极魔瞳、上午上课、下午打工、晚上听大师授课、夜间修玄天功",
+      "outcome": "唐三形成充实规律的生活节奏，并迅速在铁匠铺获得认可，接手提炼金属任务",
+      "tag": "progression",
+      "evidence": "每一天对他来说都是绝对充实的",
+      "source_document_id": "857adb26fea2461dadfc8104ae54d0aa"
+    },
+    {
+      "name": "小舞成为学院老大",
+      "chapter": 58,
+      "participants": [
+        "小舞",
+        "唐三",
+        "萧尘宇"
+      ],
+      "cause": "小舞获得魂师头衔，实力在学院中突出",
+      "narrative": "小舞凭借自身强横实力与萧尘宇的帮助，很快被全院学员认可为老大，连课都常不去上，唐三也看不到她如何修炼，但她的实力仍在稳步提升",
+      "outcome": "小舞坐稳诺丁初级魂师学院公认老大的位置，工读生生活随之轻松",
+      "tag": "progression",
+      "evidence": "整个诺丁初级魂师学院所有学员认可的老大",
+      "source_document_id": "857adb26fea2461dadfc8104ae54d0aa"
+    }
+  ],
+  "relations": [
+    {
+      "from": "小舞",
+      "to": "王圣",
+      "relation": "同舍老大与学员",
+      "value": "surface:同舍老大与学员;attitude:被王圣敬怕并垫付伙食;since:第25章七舍",
+      "chapter": 26,
+      "evidence": ""
+    },
+    {
+      "from": "小舞",
+      "to": "戴沐白",
+      "relation": "初识",
+      "value": "surface:初识;attitude:反感戒备;since:第67章酒店交手",
+      "chapter": 68,
+      "evidence": "这个人真是莫名其妙。一看就不是什么好人"
+    },
+    {
+      "from": "小舞",
+      "to": "马红俊",
+      "relation": "对手",
+      "value": "surface:对手;attitude:调侃轻视（称其土鸡）;since:第99章交手",
+      "chapter": 100,
+      "evidence": "你说谁是土鸡？"
+    },
+    {
+      "from": "小舞",
+      "to": "庆宝",
+      "relation": "斗魂对手",
+      "value": "surface:斗魂对手;attitude:不耐轻敌;since:第113章一对一斗魂",
+      "chapter": 113,
+      "evidence": ""
+    },
+    {
+      "from": "小舞",
+      "to": "柳二龙",
+      "relation": "母女兼师徒",
+      "value": "surface:母女兼师徒;attitude:感激依恋;since:第305章认母",
+      "chapter": 306,
+      "evidence": "妈妈，妈妈……"
+    },
+    {
+      "from": "小舞",
+      "to": "火舞",
+      "relation": "竞争对手",
+      "value": "surface:竞争对手;attitude:冷淡戒备;since:第379章晋级赛",
+      "chapter": 380,
+      "evidence": ""
+    },
+    {
+      "from": "小舞",
+      "to": "宁荣荣",
+      "relation": "同伴",
+      "value": "surface:同伴;attitude:依赖信任;since:第608章议事时交托照顾",
+      "chapter": 608,
+      "evidence": "唐三就将小舞交给了宁荣荣暂时照顾"
+    },
+    {
+      "from": "小舞",
+      "to": "唐昊",
+      "relation": "公媳",
+      "value": "surface:公媳;attitude:敬重亲近，已改口称爸爸;since:第838章",
+      "chapter": 838,
+      "evidence": ""
+    },
+    {
+      "from": "小舞",
+      "to": "唐三",
+      "relation": "兄妹爱侣",
+      "value": "surface:兄妹爱侣;attitude:毫无保留的信任，愿将生命交付;since:灵魂曾共生于一体",
+      "chapter": 1003,
+      "evidence": ""
+    },
+    {
+      "from": "戴沐白",
+      "to": "小舞",
+      "relation": "同伴",
+      "value": "surface:同伴;attitude:忌惮敬而远之，认定她是唐三逆鳞;since:第92章见证唐三暴怒",
+      "chapter": 93,
+      "evidence": ""
+    },
+    {
+      "from": "马红俊",
+      "to": "小舞",
+      "relation": "同学",
+      "value": "surface:同学;attitude:感激亲近;since:第170章小舞主动助其寻仇",
+      "chapter": 171,
+      "evidence": ""
+    },
+    {
+      "from": "玉小刚",
+      "to": "小舞",
+      "relation": "师徒",
+      "value": "surface:师徒;attitude:悉心指点、预判对手;since:赛前特训",
+      "chapter": 386,
+      "evidence": "大师给小舞的指点，完全是围绕着一个闪字上"
+    },
+    {
+      "from": "柳二龙",
+      "to": "小舞",
+      "relation": "干母女",
+      "value": "surface:干母女;attitude:悲愤心疼、欲为其复仇;since:认小舞为干女儿",
+      "chapter": 537,
+      "evidence": ""
+    },
+    {
+      "from": "宁荣荣",
+      "to": "小舞",
+      "relation": "姐妹",
+      "value": "surface:姐妹;attitude:重逢激动、含泪守护;since:第532章重逢",
+      "chapter": 585,
+      "evidence": "宁荣荣已经松开握住他的手，猛的扑了出去"
+    },
+    {
+      "from": "紫珍珠",
+      "to": "小舞",
+      "relation": "觊觎",
+      "value": "surface:觊觎;attitude:欲强娶;since:第682章救人上岛",
+      "chapter": 682,
+      "evidence": ""
+    },
+    {
+      "from": "唐昊",
+      "to": "小舞",
+      "relation": "公媳",
+      "value": "surface:公媳;attitude:认可疼惜，视如家人;since:第838章",
+      "chapter": 838,
+      "evidence": ""
+    },
+    {
+      "from": "阿银",
+      "to": "小舞",
+      "relation": "母女",
+      "value": "surface:母女;attitude:温柔慈爱，视如亲女;since:第848章认作女儿",
+      "chapter": 848,
+      "evidence": "以后我就是你的妈妈"
+    },
+    {
+      "from": "唐三",
+      "to": "小舞",
+      "relation": "爱人",
+      "value": "surface:爱人;attitude:深情不舍、同生共死;since:第1043章城头梳发诀别",
+      "chapter": 1043,
+      "evidence": "同生共死，这是他们彼此之间的承诺"
+    }
+  ],
+  "knowledge": [
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "女老师误以为小舞年纪小却使魂技，必是魂师宗门家族传承的后辈，不敢得罪",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 32,
+      "evidence": "这个孩子背后或许就是一个魂师宗门的力量。",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "已亲眼见龙须针射入物体后蜷缩无法取出，知其歹毒",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 75,
+      "evidence": "",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "小舞自称凭猜测断定学院无魂斗罗，实为掩饰，似乎掌握内情",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 99,
+      "evidence": "有些掩饰的道",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "称泰坦巨猿为二明，能听懂其言、为其护法凝环",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 138,
+      "evidence": "二明，大明还好么？",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "detail:宁荣荣等人早把无血缘的唐三小舞看作一对，并非兄妹",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 206,
+      "evidence": "你们又没有血缘关系。",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "唐三以为小舞只是惧怕独孤博的毒，未察觉其另有隐忧",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 251,
+      "evidence": "唐三以为小舞是惧怕独孤博的实力和剧毒",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "唐三紫极魔瞳扫过时她疑心秘密被看穿，见其神色如常才稍安",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 255,
+      "evidence": "",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "小舞按母亲遗言让唐三用紫檀木梳为她梳头，意味认定其为心上人，唐三并不知此含义",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 286,
+      "evidence": "女人的头发，一生之中，只有一个男人才能为她梳起",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "巴拉克学院队长因轻视小舞外表而未防范其近身柔技",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 373,
+      "evidence": "他确实像马红俊说的那样，实在太轻视小舞了",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "不知金红色光芒由相思断肠红自行护主产生",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 374,
+      "evidence": "就连小舞自己现在都不知道发生了什么",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "认为海神之光压力对灵魂有锻炼作用，锻炼后能附体更久",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 706,
+      "evidence": "灵魂得到锻炼后，以后应该能够附体更长时间",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "凭献祭反输的特殊联系感知到唐三有生命危险，他人不信",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 950,
+      "evidence": "我能感觉到，哥有生命危险",
+      "source_document_id": null,
+      "origin": "canon"
+    },
+    {
+      "holder": "小舞",
+      "type": "judgment",
+      "content": "判断深海魔鲸王能量深不可测，修为可能超越十万年魂兽范畴",
+      "audience": [
+        "小舞"
+      ],
+      "chapter": 953,
+      "evidence": "它的修为，很可能已经超越了十万年魂兽的范畴",
+      "source_document_id": null,
+      "origin": "canon"
+    }
+  ],
+  "threads": [
+    {
+      "thread": "唐三入学诺丁学院",
+      "transition": "progressing",
+      "next_condition": "唐三入七舍任老大，小舞到七舍并与唐三切磋",
+      "chapter": 24,
+      "evidence": "我是来学习的",
+      "source_document_id": "4306b91e1f70406b83f57a6023cd27a7",
+      "origin": "fanon"
+    },
+    {
+      "thread": "唐三入学诺丁学院",
+      "transition": "progressing",
+      "next_condition": "唐三入住七舍，小舞击败唐三成为舍长，墨老师送来大师被褥",
+      "chapter": 25,
+      "evidence": "新来了工读生么？站出来一下。",
+      "source_document_id": "9fe7309f5d3c408895862fbfdb2e2dbe",
+      "origin": "fanon"
+    },
+    {
+      "thread": "唐三入学诺丁学院",
+      "transition": "progressing",
+      "next_condition": "分配花园打扫工作、定下上课时间，小舞任七舍老大，同往食堂",
+      "chapter": 26,
+      "evidence": "",
+      "source_document_id": "68e0df8b00944a1a9aad0cb47a4239e5",
+      "origin": "fanon"
+    },
+    {
+      "thread": "唐三入学诺丁学院",
+      "transition": "progressing",
+      "next_condition": "唐三尚未正式上学即需随大师外出获取魂环，工读生工作暂托小舞",
+      "chapter": 30,
+      "evidence": "",
+      "source_document_id": "ef0a30d22a5f4790976a1c661e6af61b",
+      "origin": "fanon"
+    },
+    {
+      "thread": "诺丁学院七舍立威",
+      "transition": "progressing",
+      "next_condition": "萧尘宇认输，小舞成为学院大姐大，立威基本达成",
+      "chapter": 52,
+      "evidence": "",
+      "source_document_id": "3ab8e27ba9764d28ad1ac2f4132ac524",
+      "origin": "fanon"
+    },
+    {
+      "thread": "诺丁学院七舍立威",
+      "transition": "progressing",
+      "next_condition": "小舞成为全院学员公认老大，工读生生活变轻松",
+      "chapter": 58,
+      "evidence": "",
+      "source_document_id": "857adb26fea2461dadfc8104ae54d0aa",
+      "origin": "fanon"
+    },
+    {
+      "thread": "唐门暗器传承",
+      "transition": "open",
+      "next_condition": "唐三向小舞展示暗器并赠袖箭，决定日后为小舞打造机括类暗器，誓在斗罗大陆发扬唐门",
+      "chapter": 62,
+      "evidence": "我定会将唐门的一切发扬光大",
+      "source_document_id": "6f0d6f1a59284fac979da6f209542bbe",
+      "origin": "fanon"
+    },
+    {
+      "thread": "唐三入学史莱克学院",
+      "transition": "open",
+      "next_condition": "戴沐白看穿唐三与小舞将赴史莱克学院报名，并约定院中相见",
+      "chapter": 68,
+      "evidence": "到史莱克学院，如果有人找你们麻烦，报我邪眸白虎戴沐白的名字",
+      "source_document_id": "089e3db446be48a099b0c35ffa3752fb",
+      "origin": "fanon"
+    },
+    {
+      "thread": "诺丁学院七舍立威",
+      "transition": "progressing",
+      "next_condition": "戴沐白让出红色海洋房间并表态将在学院关照二人，唐三小舞入住",
+      "chapter": 69,
+      "evidence": "临走时的意思似乎是要在学院中关照我们",
+      "source_document_id": "1ad353f319964b60b55c377cc4527ae6",
+      "origin": "fanon"
+    },
+    {
+      "thread": "唐三入学史莱克学院",
+      "transition": "progressing",
+      "next_condition": "唐三与小舞赶赴索托城准备报考史莱克学院，中年大叔推测其来意",
+      "chapter": 73,
+      "evidence": "",
+      "source_document_id": "0fb1a5095f7a4b4c843c07aa5126cf85",
+      "origin": "fanon"
+    },
+    {
+      "thread": "唐三入学史莱克学院",
+      "transition": "progressing",
+      "next_condition": "二人初入学院，小舞苏醒后外出寻食，遇马红俊生事",
+      "chapter": 99,
+      "evidence": "对史莱克学院一点都不了解",
+      "source_document_id": "898c1fa8b48d41ffafc299ec8cc03809",
+      "origin": "fanon"
+    },
+    {
+      "thread": "唐三入学史莱克学院",
+      "transition": "progressing",
+      "next_condition": "唐三与小舞入住史莱克，食堂与同学初识",
+      "chapter": 102,
+      "evidence": "",
+      "source_document_id": "1e9d54610b6a41b18c79248bf90cca1b",
+      "origin": "fanon"
+    },
+    {
+      "thread": "三五组合二对二斗魂",
+      "transition": "open",
+      "next_condition": "唐三与小舞报名二对二斗魂，以期早日达到积分要求",
+      "chapter": 112,
+      "evidence": "",
+      "source_document_id": "b0d4109d7e294e25bc56ca3214eb6842",
+      "origin": "fanon"
+    },
+    {
+      "thread": "三五组合斗魂",
+      "transition": "open",
+      "next_condition": "唐三与小舞注册二对二组合，因口误定名三五组合",
+      "chapter": 113,
+      "evidence": "",
+      "source_document_id": "ea666f1c4c2a4ee58a727c0027ba94d5",
+      "origin": "fanon"
+    },
+    {
+      "thread": "三五组合二对二斗魂",
+      "transition": "progressing",
+      "next_condition": "击败铁龙铁虎，各获两积分二十金币",
+      "chapter": 117,
+      "evidence": "凭借着两场斗魂，唐三和小舞各自获得了两个积分和二十个金币的收益",
+      "source_document_id": "82c5cb56276e4e7f835351127b0f8108",
+      "origin": "fanon"
+    },
+    {
+      "thread": "三五组合斗魂",
+      "transition": "progressing",
+      "next_condition": "小舞以柔技独自摔飞两名苍晖学员，唐三在旁判断其实力足以应对。",
+      "chapter": 123,
+      "evidence": "",
+      "source_document_id": "4725e952d9054c1998822d1a9f9e03a1",
+      "origin": "fanon"
+    },
+    {
+      "thread": "三五组合斗魂",
+      "transition": "progressing",
+      "next_condition": "小舞被安排负责轮换接应",
+      "chapter": 124,
+      "evidence": "",
+      "source_document_id": "dde7344e69b74d45b68e2209c8b43110",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞被泰坦巨猿掳走",
+      "transition": "open",
+      "next_condition": "泰坦巨猿在星斗大森林外围抓走小舞，唐三决意独追营救",
+      "chapter": 137,
+      "evidence": "",
+      "source_document_id": "699e64f96bdc4084bff8313a3c911439",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞被泰坦巨猿掳走",
+      "transition": "progressing",
+      "next_condition": "小舞被泰坦巨猿二明带走，实为受其保护，唐三率众人追击",
+      "chapter": 138,
+      "evidence": "小舞被抓走的时候他也看到了",
+      "source_document_id": "c0dda2b759e14e74b325b4994cf7f6ef",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞自行凝聚魂环之谜",
+      "transition": "open",
+      "next_condition": "小舞不需猎杀魂兽便自行产生第三魂环，连大师也难以解释",
+      "chapter": 138,
+      "evidence": "为什么她能够自己产生出魂环",
+      "source_document_id": "c0dda2b759e14e74b325b4994cf7f6ef",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞被泰坦巨猿掳走",
+      "transition": "progressing",
+      "next_condition": "唐三击杀人面魔蛛获得魂环，仍因寻找小舞的执念强撑身体",
+      "chapter": 140,
+      "evidence": "",
+      "source_document_id": "3f53133e8bc4468ca9cef67c1834ec21",
+      "origin": "fanon"
+    },
+    {
+      "thread": "星斗森林泰坦巨猿遭遇",
+      "transition": "progressing",
+      "next_condition": "唐三此前面对泰坦巨猿来不及动用黑匣暗器，小舞已被掳走",
+      "chapter": 140,
+      "evidence": "",
+      "source_document_id": "3f53133e8bc4468ca9cef67c1834ec21",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞被泰坦巨猿掳走",
+      "transition": "progressing",
+      "next_condition": "唐三求盖世龙蛇出手救人遭拒，得知六万年泰坦巨猿非封号斗罗联手不可敌",
+      "chapter": 142,
+      "evidence": "",
+      "source_document_id": "b0a5b41597ea4ef1a7748ccdebbf8d82",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞被泰坦巨猿掳走",
+      "transition": "progressing",
+      "next_condition": "唐三急于吸收人面魔蛛魂环后去寻找小舞",
+      "chapter": 145,
+      "evidence": "小舞还在等待着他的救援",
+      "source_document_id": "233d9fe968564f3cbc0e1bee21f3958b",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞被泰坦巨猿掳走",
+      "transition": "resolved",
+      "next_condition": "泰坦巨猿将小舞送回附近后离去，小舞平安归队",
+      "chapter": 146,
+      "evidence": "小舞，你没死？",
+      "source_document_id": "7d86ef26bfa5494caaca2c95d8d37529",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞被泰坦巨猿掳走",
+      "transition": "resolved",
+      "next_condition": "小舞自行活着归来，众人选择相信其说法",
+      "chapter": 147,
+      "evidence": "她毕竟活着回来了",
+      "source_document_id": "f21db833cf63400cb16b8f9a95b133b3",
+      "origin": "fanon"
+    },
+    {
+      "thread": "星斗森林泰坦巨猿遭遇",
+      "transition": "progressing",
+      "next_condition": "小舞承认大意未收敛气息而被二明发现并掳走",
+      "chapter": 147,
+      "evidence": "一时大意忘记收敛自己的气息",
+      "source_document_id": "f21db833cf63400cb16b8f9a95b133b3",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞被泰坦巨猿掳走",
+      "transition": "resolved",
+      "next_condition": "小舞平安归来与唐三重逢",
+      "chapter": 148,
+      "evidence": "小舞回来了，她回来了",
+      "source_document_id": "385462f49ca34fa1a95647ea6b53f999",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞自行凝聚魂环之谜",
+      "transition": "progressing",
+      "next_condition": "泰坦巨猿放过小舞，其牛吼声被大师辨为天青牛蟒，原因仍未明",
+      "chapter": 151,
+      "evidence": "",
+      "source_document_id": "5c8e428d1fa54b6694af3e66943bbab5",
+      "origin": "fanon"
+    },
+    {
+      "thread": "三五组合二对二斗魂",
+      "transition": "progressing",
+      "next_condition": "唐三以已与小舞组三五组合为由婉拒宁荣荣，仍维持二人搭档",
+      "chapter": 175,
+      "evidence": "可是，我已经和小舞组成三五组合了。",
+      "source_document_id": "c3db092cb15f48308cb3ef75c57731bb",
+      "origin": "fanon"
+    },
+    {
+      "thread": "史莱克七怪团战斗魂",
+      "transition": "progressing",
+      "next_condition": "石家兄弟化盾破七位一体阵型，小舞逼近其本体，战局转相持",
+      "chapter": 195,
+      "evidence": "",
+      "source_document_id": "46380cade70b40d3bc7600380354aa0b",
+      "origin": "fanon"
+    },
+    {
+      "thread": "史莱克七怪团战斗魂",
+      "transition": "progressing",
+      "next_condition": "小舞被玄武龟第三魂技重创，唐三遭合围，戴沐白朱竹清开始发动幽冥白虎",
+      "chapter": 196,
+      "evidence": "今天的这场团战斗魂就将结束",
+      "source_document_id": "332d1d43d5a748e181bcc77bd09365a2",
+      "origin": "fanon"
+    },
+    {
+      "thread": "史莱克七怪团战斗魂",
+      "transition": "progressing",
+      "next_condition": "幽冥白虎击溃玉天恒与奥斯罗，唐三以八蛛矛与蛛网束缚擒御风，石家兄弟合击逼近",
+      "chapter": 197,
+      "evidence": "唐三轻柔的将小舞平放在斗魂台上",
+      "source_document_id": "035a2b58eaee433d88e62d3016daf906",
+      "origin": "fanon"
+    },
+    {
+      "thread": "双生武魂秘密",
+      "transition": "progressing",
+      "next_condition": "唐三紫极魔瞳晋级后扫视小舞令其警觉，秘密暂未揭破",
+      "chapter": 255,
+      "evidence": "",
+      "source_document_id": "81b031fb4f4048619fd6d18e5ccba394",
+      "origin": "fanon"
+    },
+    {
+      "thread": "蓝霸学院应聘与入学",
+      "transition": "progressing",
+      "next_condition": "史莱克七怪进入蓝霸学院高级班上课，唐三因坐小舞身边遭首席泰隆挑战斗魂",
+      "chapter": 258,
+      "evidence": "众人这才走进教室之中",
+      "source_document_id": "d00e6932efbc4fafa05a64d42dde80f9",
+      "origin": "fanon"
+    },
+    {
+      "thread": "天斗拍卖场之行",
+      "transition": "open",
+      "next_condition": "唐三与小舞进入天斗拍卖场拍卖中心，目睹人奴拍品登场",
+      "chapter": 262,
+      "evidence": "是卖东西的",
+      "source_document_id": "5b976be388d94e4a9d9c0dd15765c20c",
+      "origin": "fanon"
+    },
+    {
+      "thread": "史莱克学院应聘蓝霸学院",
+      "transition": "progressing",
+      "next_condition": "唐三小舞返校后在门口被大力王泰诺堵住逼问",
+      "chapter": 264,
+      "evidence": "你们谁是唐三？",
+      "source_document_id": "5d9a45d67d2c4e60910404900c00916b",
+      "origin": "fanon"
+    },
+    {
+      "thread": "史莱克学院师资补强",
+      "transition": "blocked",
+      "next_condition": "弗兰德、柳二龙随大师外出猎魂兽，院务由赵无极代管，唐三遇强敌只能遣小舞去请赵无极",
+      "chapter": 274,
+      "evidence": "学院中的事务自然就由原来的史莱克学院副院长",
+      "source_document_id": "97559bba1bcb49429fc8a7fec688c0eb",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞身世与母亲遗物",
+      "transition": "open",
+      "next_condition": "小舞之母以紫檀木梳相赠并留下梳头遗言，其家世仍成谜",
+      "chapter": 286,
+      "evidence": "",
+      "source_document_id": "2238c4ecd357400287336171ceaad4d2",
+      "origin": "fanon"
+    },
+    {
+      "thread": "小舞身世与母亲遗物",
+      "transition": "progressing",
+      "next_condition": "小舞道出万年魂兽灵魂震荡之秘，自称是妈妈告诉她的，令大师起疑",
+      "chapter": 302,
+      "evidence": "是妈妈告诉我的",
+      "source_document_id": "83e4f56a087e4e0e894a27cae50fa6bc",
+      "origin": "fanon"
+    }
+  ],
+  "counts": {
+    "canonical": 73,
+    "events": 1012,
+    "relations": 18,
+    "knowledge": 13,
+    "threads": 204
+  }
+}

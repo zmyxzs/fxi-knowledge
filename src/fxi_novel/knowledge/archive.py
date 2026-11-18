@@ -1961,6 +1961,14 @@ def attach_related_keys(db: Any, work_id: str, *, limit: int = 6) -> int:
     return linked
 
 
+def _has_explicit_marker(name: str) -> bool:
+    """True when a name is explicitly marked as an entity, not a description."""
+    text = str(name or "").strip()
+    if re.search(r"第[零一二三四五六七八九十百千\d]+(魂技|魂环|技能|考|关|式)", text):
+        return True
+    return bool(re.search(r"[【《](.+?)[》】]", text))
+
+
 def fold_mentioned_children(
     db: Any, work_id: str, *, namespaces: tuple[str, ...] = ("ability", "asset"),
 ) -> dict:
@@ -1974,6 +1982,14 @@ def fold_mentioned_children(
         row for row in list_story_records(db, work_id, layer="canonical")
         if row.get("status") == "active" and str(row.get("module") or "") in namespaces
     ]
+    all_keys = {
+        parts[2]
+        for parts in (
+            str(item["entry_key"]).split(":", 2)
+            for item in list_story_records(db, work_id, layer="canonical")
+        )
+        if len(parts) == 3
+    }
     by_subject: dict[tuple[str, str], list] = {}
     for row in rows:
         parts = str(row["entry_key"]).split(":", 2)
@@ -1992,11 +2008,14 @@ def fold_mentioned_children(
                 if other != key and len(other) >= 2 and other in text
             ]
             if len(mentioned) < 2:
-                # No sibling key is named; still keep any technique the parent
-                # text enumerates ("含甩手箭等入门手法") as a child entry.
+                # No sibling key is named; only mount a child that is either a
+                # real key elsewhere in the library or carries an explicit
+                # marker (第X魂技 / 【】/《》). Plain descriptive nouns from a
+                # sentence must never become sub_items.
                 named = [
                     name for name in extract_sub_item_names(text)
                     if name != key and name not in keys
+                    and (name in all_keys or _has_explicit_marker(name))
                 ]
                 existing_subs = payload.get("sub_items") or {}
                 fresh = [name for name in named if name not in existing_subs]
@@ -2371,6 +2390,45 @@ def _canonical_entries_from_changes(
             "status": "active",
         }
     result = list(state.values())
+    # Enrichment written straight to the row (sub_items, related_keys, folded
+    # children, application history) is not part of the change log. Overlay it
+    # so the time machine sees the same detail the live table does.
+    enrich_keys = ("sub_items", "related_keys", "core_value", "last_application",
+                   "applications", "folded_keys")
+    by_key = {record["entry_key"]: record for record in result}
+    with db.connection() as connection:
+        extras = connection.execute(
+            """
+            SELECT entry_key, payload_json FROM kb_story_record
+            WHERE work_id=? AND layer='canonical' AND status='active'
+            """,
+            (work_id,),
+        ).fetchall()
+    for extra in extras:
+        record = by_key.get(str(extra["entry_key"]))
+        if record is None:
+            continue
+        stored = json.loads(extra["payload_json"] or "{}")
+        for field in enrich_keys:
+            value = stored.get(field)
+            if not value:
+                continue
+            if field == "applications":
+                # A time machine must not show applications from later chapters.
+                value = [
+                    item for item in value
+                    if int(item.get("chapter") or 0) <= at_chapter
+                ] or None
+            elif field in {"sub_items"}:
+                value = {
+                    name: detail for name, detail in value.items()
+                    if int(detail.get("chapter") or 0) <= at_chapter
+                } or None
+            elif field in {"last_application"}:
+                if int((value or {}).get("chapter") or 0) > at_chapter:
+                    value = None
+            if value:
+                record["payload"][field] = value
     if len(_REPLAY_CACHE) >= _REPLAY_CACHE_LIMIT:
         _REPLAY_CACHE.pop(next(iter(_REPLAY_CACHE)))
     _REPLAY_CACHE[cache_key] = [dict(record) for record in result]
@@ -3898,6 +3956,8 @@ def audit_draft(
                         "detail": f"{unit} 支出 {spend}，当前账面 {balance}",
                     })
     return {"passed": not violations, "violations": violations}
+
+
 
 
 

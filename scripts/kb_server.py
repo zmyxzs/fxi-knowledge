@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from fxi_novel.knowledge import archive, archive_extraction
+from fxi_novel.knowledge import archive, archive_extraction, writing
 from fxi_novel.knowledge.consistency_audit import audit_work
 from fxi_novel.knowledge.consistency_review import adjudicate_entries_openai
 from fxi_novel.knowledge.tokenizer import (
@@ -2202,6 +2202,67 @@ class KnowledgeServer:
             report["match_chapters"] = hits
         return report
 
+    def writing_plan_pack(
+        self, work: str | None, *, at_chapter: int, plan_window: int = 10,
+        focus_entities: list[str] | None = None,
+        benchmark_work: str | None = None,
+        benchmark_range: list[int] | None = None,
+    ) -> dict:
+        row = self.resolve_work(work)
+        benchmark_id = None
+        if benchmark_work:
+            try:
+                benchmark_id = self.resolve_work(benchmark_work)["id"]
+            except ValueError:
+                benchmark_id = None
+        pack = writing.plan_pack(
+            self.db, row["id"], at_chapter=at_chapter,
+            plan_window=plan_window, focus_entities=focus_entities,
+            benchmark_work_id=benchmark_id, benchmark_range=benchmark_range,
+        )
+        return {**pack, "work": row["title"], "work_id": row["id"]}
+
+    def writing_query(
+        self, work: str | None, *, at_chapter: int, intent: str,
+        targets: list[str] | None = None, query_text: str = "",
+        expand_related: bool = True,
+    ) -> dict:
+        row = self.resolve_work(work)
+        result = writing.query(
+            self.db, row["id"], at_chapter=at_chapter, intent=intent,
+            targets=targets, query_text=query_text,
+            expand_related=expand_related,
+        )
+        return {**result, "work": row["title"], "work_id": row["id"]}
+
+    def writing_fanfic_horizon(
+        self, canon_work: str | None, *, divergence_chapter: int,
+        lookahead: int = 25, fanfic_work: str | None = None,
+    ) -> dict:
+        canon = self.resolve_work(canon_work)
+        fanfic_id = None
+        if fanfic_work:
+            try:
+                fanfic_id = self.resolve_work(fanfic_work)["id"]
+            except ValueError:
+                fanfic_id = None
+        report = writing.fanfic_horizon(
+            self.db, canon["id"], divergence_chapter=divergence_chapter,
+            lookahead=lookahead, fanfic_work_id=fanfic_id,
+        )
+        return {**report, "canon_work": canon["title"], "canon_work_id": canon["id"]}
+
+    def writing_scene_pack(
+        self, work: str | None, *, at_chapter: int,
+        participants: list[str] | None = None, location: str = "",
+    ) -> dict:
+        row = self.resolve_work(work)
+        pack = writing.scene_pack(
+            self.db, row["id"], at_chapter=at_chapter,
+            participants=participants, location=location,
+        )
+        return {**pack, "work": row["title"], "work_id": row["id"]}
+
     def fanfic_pack(
         self, work: str | None, *, chapter: int, window: int = 10,
         focus_entities: list[str] | None = None,
@@ -3641,6 +3702,22 @@ def handler_for(server: KnowledgeServer):
                         ],
                     ))
                     return
+                if parsed.path == "/api/writing/intents":
+                    self._json({"intents": writing.intent_catalog()})
+                    return
+                if parsed.path == "/api/writing/fanfic_horizon":
+                    lookahead = params.get("lookahead")
+                    divergence = params.get("divergence_chapter")
+                    if divergence is None:
+                        self._json({"error": "divergence_chapter 必填"}, 400)
+                        return
+                    self._json(server.writing_fanfic_horizon(
+                        params.get("canon_work") or params.get("work"),
+                        divergence_chapter=int(divergence),
+                        lookahead=int(lookahead) if lookahead else 25,
+                        fanfic_work=params.get("fanfic_work"),
+                    ))
+                    return
                 if parsed.path == "/api/canon_horizon":
                     window = params.get("window")
                     self._json(server.canon_horizon(
@@ -3849,7 +3926,62 @@ def handler_for(server: KnowledgeServer):
             except Exception as exc:  # noqa: BLE001 - surface the error to the caller
                 self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
 
+        def _handle_writing(self, path: str) -> None:
+            try:
+                body = self._body()
+                if path == "/api/writing/plan_pack":
+                    chapter = body.get("at_chapter")
+                    window = body.get("plan_window")
+                    bench = body.get("benchmark_range")
+                    self._json(server.writing_plan_pack(
+                        body.get("work"),
+                        at_chapter=int(chapter) if chapter is not None else 1,
+                        plan_window=int(window) if window else 10,
+                        focus_entities=[
+                            str(name) for name in (body.get("focus_entities") or [])
+                        ],
+                        benchmark_work=body.get("benchmark_work"),
+                        benchmark_range=(
+                            [int(bench[0]), int(bench[1])]
+                            if isinstance(bench, list) and len(bench) == 2 else None
+                        ),
+                    ))
+                    return
+                if path == "/api/writing/query":
+                    chapter = body.get("at_chapter")
+                    self._json(server.writing_query(
+                        body.get("work"),
+                        at_chapter=int(chapter) if chapter is not None else 1,
+                        intent=str(body.get("intent") or ""),
+                        targets=[str(name) for name in (body.get("targets") or [])],
+                        query_text=str(body.get("query_text") or ""),
+                        expand_related=bool(body.get("expand_related", True)),
+                    ))
+                    return
+                chapter = body.get("at_chapter")
+                self._json(server.writing_scene_pack(
+                    body.get("work"),
+                    at_chapter=int(chapter) if chapter is not None else 1,
+                    participants=[
+                        str(name) for name in (body.get("participants") or [])
+                    ],
+                    location=str(body.get("location") or ""),
+                ))
+            except ValueError as exc:
+                self._json({"error": str(exc)}, 400)
+            except Exception as exc:  # noqa: BLE001 - report, never crash
+                self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
+
         def do_POST(self) -> None:
+            # Writing-workflow POSTs are read-only, so they are dispatched
+            # before the authenticated write path and need no API key.
+            parsed = urlparse(self.path)
+            if parsed.path in {
+                "/api/writing/plan_pack", "/api/writing/query",
+                "/api/writing/scene_pack",
+            }:
+                self._handle_writing(parsed.path)
+                return
             self._handle_write("POST")
 
         def do_PUT(self) -> None:
@@ -3901,6 +4033,9 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+
 
 
 

@@ -2733,3 +2733,68 @@ def test_legacy_namespace_bridge_and_semantic_map(tmp_path) -> None:
     assert ("唐门暗器", "甩手箭") in keys
     assert ("昊天锤", "") in keys
     db.close()
+
+
+def test_writing_plan_pack_and_scene_pack(tmp_path) -> None:
+    from fxi_novel.knowledge import writing
+
+    db = _db(tmp_path)
+    for name in ("唐三", "小舞"):
+        archive.upsert_entity(db, "w1", name)
+    archive_extraction.apply_unified_output(db, "w1", 1, {
+        "scenes": [{"name": "晨修", "who": ["唐三"], "cause": "c", "narrative": "n",
+                    "outcome": "o", "tag": "progression", "ev": "e"}],
+        "new_aliases": [],
+        "deltas": [
+            {"ns": "char", "sub": "唐三", "key": "identity", "op": "set",
+             "val": "唐门外门弟子", "ev": "e"},
+            {"ns": "char", "sub": "唐三", "key": "realm_power", "op": "set",
+             "val": "一环魂师", "ev": "e"},
+            {"ns": "ability", "sub": "唐三", "key": "玄天功", "op": "set",
+             "val": "内功心法，共九重", "ev": "e"},
+            {"ns": "asset", "sub": "唐三", "key": "袖箭", "op": "set",
+             "val": "机括弹射的短箭", "ev": "e"},
+            {"ns": "thread", "sub": "全局", "key": "魂环获取", "op": "open",
+             "val": "status:open;summary:需要第一魂环", "ev": "e"},
+        ],
+    }, text="t")
+    plan = writing.plan_pack(db, "w1", at_chapter=5, focus_entities=["唐三"])
+    assert plan["capability_boundary_lock"][0]["entity"] == "唐三"
+    assert plan["active_threads"]
+    assert plan["chars"] > 0
+    scene = writing.scene_pack(db, "w1", at_chapter=5, participants=["唐三"])
+    assert scene["cast"][0]["realm_power"] == "一环魂师"
+    assert scene["cast"][0]["status"] == "状态完好"
+    assert scene["chars"] > 0
+    lineage = writing.query(
+        db, "w1", at_chapter=5, intent="item_lineage", targets=["玄天功"],
+    )
+    assert lineage["lineage"][0]["entry_key"] == "ability:唐三:玄天功"
+    unknown = writing.query(db, "w1", at_chapter=5, intent="nope")
+    assert "error" in unknown
+    db.close()
+
+
+def test_writing_fanfic_horizon_locks_at_divergence(tmp_path) -> None:
+    from fxi_novel.knowledge import writing
+
+    db = _db(tmp_path)
+    archive.upsert_entity(db, "w1", "唐三")
+    archive_extraction.apply_unified_output(db, "w1", 3, {
+        "scenes": [], "new_aliases": [],
+        "deltas": [{"ns": "asset", "sub": "唐三", "key": "仙草", "op": "set",
+                    "val": "十万年仙品", "ev": "e"}],
+    }, text="t")
+    archive_extraction.apply_unified_output(db, "w1", 9, {
+        "scenes": [], "new_aliases": [],
+        "deltas": [{"ns": "asset", "sub": "唐三", "key": "魂骨", "op": "set",
+                    "val": "外附魂骨", "ev": "e"}],
+    }, text="t")
+    horizon = writing.fanfic_horizon(db, "w1", divergence_chapter=5, lookahead=10)
+    names = [item["name"] for item in horizon["interceptable_opportunities"]]
+    # 分叉点之前的仙草已属既有状态，之后的魂骨才是可截胡的未来机缘
+    assert "魂骨" in names
+    assert "仙草" not in names
+    world = {item["slot"] for item in horizon["world_state_at_divergence"]["characters"]}
+    assert world == set()
+    db.close()
