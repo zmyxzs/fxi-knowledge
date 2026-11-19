@@ -2052,20 +2052,43 @@ def put_semantic_map(
 
 
 def load_semantic_map(db: Any, work_id: str) -> dict[tuple[str, str, str], dict]:
-    """Load the alignment table keyed by (ns, sub, key); "*" acts as a wildcard."""
+    """Load the alignment table keyed by (ns, sub, key); "*" acts as a wildcard.
+
+    One key can carry several operations (a manual alias *and* a structural
+    related_keys row). They must merge, not overwrite: the transforming op wins
+    and every related key is unioned, otherwise whichever row happened to load
+    last would silently disable the other.
+    """
     table: dict[tuple[str, str, str], dict] = {}
+    transforms = {"alias", "sub_item", "re_route"}
     with db.connection() as connection:
         rows = connection.execute(
             "SELECT * FROM kb_semantic_map WHERE work_id=?", (work_id,),
         ).fetchall()
     for row in rows:
-        table[(row["src_ns"], row["sub"], row["src_key"])] = {
-            "op_type": row["op_type"],
-            "dst_ns": row["dst_ns"],
-            "dst_key": row["dst_key"],
-            "parent_key": row["parent_key"],
-            "related_keys": json.loads(row["related_keys_json"] or "[]"),
-        }
+        slot = (row["src_ns"], row["sub"], row["src_key"])
+        entry = table.setdefault(slot, {
+            "op_type": "",
+            "dst_ns": None,
+            "dst_key": None,
+            "parent_key": None,
+            "related_keys": [],
+        })
+        op = str(row["op_type"] or "")
+        if op in transforms and not entry["op_type"]:
+            entry.update({
+                "op_type": op,
+                "dst_ns": row["dst_ns"],
+                "dst_key": row["dst_key"],
+                "parent_key": row["parent_key"],
+            })
+        elif op == "related_keys" and not entry["op_type"]:
+            entry["op_type"] = "related_keys"
+        related = json.loads(row["related_keys_json"] or "[]")
+        if related:
+            entry["related_keys"] = sorted(
+                set(entry["related_keys"]) | set(related)
+            )
     return table
 
 
@@ -2521,6 +2544,26 @@ _REPLAY_CACHE: dict[tuple, list[dict]] = {}
 _REPLAY_CACHE_LIMIT = 8
 
 
+def _remap_entry_key(table: dict, entry_key: str) -> str:
+    """Apply alias / sub_item alignment to a raw change-log key."""
+    parts = str(entry_key or "").split(":", 2)
+    if len(parts) != 3 or not table:
+        return entry_key
+    ns, subject, name = parts
+    mapped = lookup_semantic(table, ns, subject, name)
+    if not mapped:
+        return entry_key
+    op_type = str(mapped.get("op_type") or "")
+    if op_type == "alias" and mapped.get("dst_key"):
+        return f"{ns}:{subject}:{mapped['dst_key']}"
+    if op_type == "sub_item" and mapped.get("parent_key"):
+        return f"{ns}:{subject}:{mapped['parent_key']}"
+    if op_type == "re_route" and mapped.get("dst_key"):
+        dst_ns = str(mapped.get("dst_ns") or ns)
+        return f"{dst_ns}:{subject}:{mapped['dst_key']}"
+    return entry_key
+
+
 def _canonical_entries_from_changes(
     db: Any, work_id: str, at_chapter: int,
 ) -> list[dict]:
@@ -2555,10 +2598,15 @@ def _canonical_entries_from_changes(
             (work_id, at_chapter),
         ).fetchall()
     state: dict[str, dict] = {}
+    # The change log stores the key the parser wrote. Alias and sub_item
+    # alignment happens later, so the time machine has to apply the same
+    # remapping while replaying, or the merged-away spellings come back to life.
+    semantic_table = load_semantic_map(db, work_id)
     for row in rows:
         key = str(row["entry_key"] or "")
         if not key:
             continue
+        key = _remap_entry_key(semantic_table, key)
         op = str(row["op"] or "upsert")
         if op in {"archive", "delete"}:
             state.pop(key, None)
@@ -4146,6 +4194,7 @@ def audit_draft(
                         "detail": f"{unit} 支出 {spend}，当前账面 {balance}",
                     })
     return {"passed": not violations, "violations": violations}
+
 
 
 

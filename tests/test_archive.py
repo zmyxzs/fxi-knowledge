@@ -2901,3 +2901,22 @@ def test_layered_rows_prefer_author_overlay(tmp_path) -> None:
     db.close()
 
 
+
+
+def test_semantic_map_merges_ops_per_key(tmp_path) -> None:
+    db = _db(tmp_path)
+    archive.put_semantic_map(db, "w1", [
+        {"src_ns": "asset", "sub": "唐三", "src_key": "玄天宝录秘籍",
+         "op_type": "related_keys", "related_keys": ["map:世界:唐门"]},
+    ], source="rule:structural")
+    archive.put_semantic_map(db, "w1", [
+        {"src_ns": "asset", "sub": "唐三", "src_key": "玄天宝录秘籍",
+         "op_type": "alias", "dst_key": "玄天宝录"},
+    ], source="manual")
+    table = archive.load_semantic_map(db, "w1")
+    entry = table[("asset", "唐三", "玄天宝录秘籍")]
+    # 关键点：同一 key 的多条操作必须合并，而不是互相覆盖
+    assert entry["op_type"] == "alias"
+    assert entry["dst_key"] == "玄天宝录"
+    assert entry["related_keys"] == ["map:世界:唐门"]
+    db.close()
