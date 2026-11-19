@@ -260,6 +260,9 @@ CONTEXT_TOTAL_BUDGET = 8_000
 # The storyline prompt forbids chapter numbers; this strips any leak defensively.
 CONTEXT_NETWORK_MAX_STALE = 40
 CONTEXT_NETWORK_CHAR_CAP = 3_000
+# Second round: if the full draft plus evidence breaks the JSON reply, retry
+# with the draft trimmed to this many characters before giving up.
+STORYLINE_ROUND2_BASE_CHARS = 6_000
 STORYLINE_CHAPTER_LEAK = re.compile(r"第[零一二三四五六七八九十百千\d]+[章节回]|ch\s*\d+|[（(]\s*\d+\s*[)）]")
 CONTEXT_WARM_CHAR_BUDGET = 1_500
 
@@ -2111,21 +2114,35 @@ class KnowledgeServer:
                 if digest:
                     evidence.append({"chapter_index": index, "text": digest})
             if evidence:
-                try:
-                    output = asyncio.run(
-                        archive_extraction.extract_storyline_network_with_openai(
-                            [],
-                            base_network=str(output.get("network") or ""),
-                            evidence_chapters=evidence,
-                            work_title=row["title"],
-                            base_url=self.llm_base_url,
-                            api_key=self.llm_api_key,
-                            model=self.llm_model,
+                base_text = str(output.get("network") or "")
+                # A long draft plus evidence can overrun the response budget and
+                # come back as broken JSON; retry once with a shorter base
+                # before falling back to the uncorrected round-one result.
+                for attempt, limit in enumerate((0, STORYLINE_ROUND2_BASE_CHARS), 1):
+                    try:
+                        output_round2 = asyncio.run(
+                            archive_extraction.extract_storyline_network_with_openai(
+                                [],
+                                base_network=(
+                                    base_text if not limit else base_text[:limit]
+                                ),
+                                evidence_chapters=evidence,
+                                work_title=row["title"],
+                                base_url=self.llm_base_url,
+                                api_key=self.llm_api_key,
+                                model=self.llm_model,
+                            )
                         )
-                    )
+                    except Exception as exc:  # noqa: BLE001 - retry then keep round one
+                        if attempt == 1:
+                            continue
+                        issues.append(
+                            f"二轮纠偏失败，保留首轮结果：{type(exc).__name__}"
+                        )
+                        break
+                    output = output_round2
                     round_number = 2
-                except Exception as exc:  # noqa: BLE001 - keep round one
-                    issues.append(f"二轮纠偏失败，保留首轮结果：{type(exc).__name__}")
+                    break
             applied = archive_extraction.apply_storyline_network(
                 self.db, work_id, output,
                 scope_key=scope_key,
@@ -4173,6 +4190,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 
