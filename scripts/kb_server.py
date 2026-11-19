@@ -778,7 +778,11 @@ class KnowledgeServer:
         self.database = database
         self.space = space
         self.branch = branch
-        self.api_key = os.environ.get("FXI_KB_API_KEY") or None
+        # Comma-separated keys are accepted, so a key can be rotated by adding
+        # the new value first and dropping the old one after the clients move.
+        raw_keys = os.environ.get("FXI_KB_API_KEY") or ""
+        self.api_keys = [item.strip() for item in raw_keys.split(",") if item.strip()]
+        self.api_key = self.api_keys[0] if self.api_keys else None
         self.llm_base_url = os.environ.get("FXI_KB_LLM_BASE_URL") or None
         self.llm_api_key = os.environ.get("FXI_KB_LLM_API_KEY") or None
         self.llm_model = os.environ.get("FXI_KB_LLM_MODEL") or None
@@ -869,6 +873,13 @@ class KnowledgeServer:
                 return
             self.jobs[job_id].update(fields)
         self._save_jobs()
+
+    def accepted_write_keys(self) -> list[str]:
+        """Keys a write request may present (env list plus any manual override)."""
+        keys = list(self.api_keys or [])
+        if self.api_key and self.api_key not in keys:
+            keys.append(self.api_key)
+        return keys
 
     def works(self) -> list[dict]:
         return [
@@ -3662,7 +3673,24 @@ def handler_for(server: KnowledgeServer):
                     self.wfile.write(body)
                     return
                 if parsed.path == "/health":
-                    self._json({"status": "ok", "works": server.works()})
+                    self._json({
+                        "status": "ok",
+                        "works": server.works(),
+                        # Visible without a key on purpose: "why does every
+                        # write return 401/503" is the single most common
+                        # deployment question, and it answers itself here.
+                        "auth": {
+                            "write_enabled": bool(server.accepted_write_keys()),
+                            "accepted_keys": len(server.accepted_write_keys()),
+                        },
+                        "llm": {
+                            "configured": bool(
+                                server.llm_base_url
+                                and server.llm_api_key
+                                and server.llm_model
+                            ),
+                        },
+                    })
                     return
                 if parsed.path == "/api/works":
                     self._json({"works": server.works()})
@@ -3908,14 +3936,28 @@ def handler_for(server: KnowledgeServer):
                 self._json({"error": f"{type(exc).__name__}: {exc}"}, 500)
 
         def _require_write(self) -> bool:
-            if not server.api_key:
+            if not server.accepted_write_keys():
                 self._json(
-                    {"error": "write API disabled: FXI_KB_API_KEY is not set"}, 503,
+                    {
+                        "error": "write API disabled: FXI_KB_API_KEY is not set on "
+                                 "the server (set it and restart)",
+                        "hint": "export FXI_KB_API_KEY=<secret> && restart kb_server",
+                    }, 503,
                 )
                 return False
             provided = self.headers.get("X-API-Key") or ""
-            if not hmac.compare_digest(provided, server.api_key):
-                self._json({"error": "invalid api key"}, 401)
+            if not any(
+                hmac.compare_digest(provided, key)
+                for key in server.accepted_write_keys()
+            ):
+                self._json(
+                    {
+                        "error": "invalid api key",
+                        "hint": "send the same value as the server's "
+                                "FXI_KB_API_KEY in the X-API-Key header",
+                        "received_key": bool(provided),
+                    }, 401,
+                )
                 return False
             return True
 
@@ -4184,12 +4226,30 @@ def main() -> int:
     server = KnowledgeServer(args.database)
     httpd = BoundedThreadingHTTPServer((args.host, args.port), handler_for(server))
     print(f"serving {args.database} on http://{args.host}:{args.port}", flush=True)
+    if server.accepted_write_keys():
+        print(
+            f"write API enabled ({len(server.accepted_write_keys())} key(s))",
+            flush=True,
+        )
+    else:
+        print(
+            "WARNING: FXI_KB_API_KEY is not set — every write endpoint will "
+            "answer 503 and any key will be rejected. Reads stay available.",
+            flush=True,
+        )
+    if not (server.llm_base_url and server.llm_api_key and server.llm_model):
+        print(
+            "note: LLM env is incomplete (FXI_KB_LLM_BASE_URL / _API_KEY / "
+            "_MODEL); parsing and storyline generation will be unavailable.",
+            flush=True,
+        )
     httpd.serve_forever()
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 
 
 

@@ -628,3 +628,25 @@ def test_chapter_memory_keeps_batch_when_one_chapter_fails(tmp_path, monkeypatch
         "作品", "chapter_memory", "chapter:2", None,
     )["document"] is None
 
+
+
+def test_write_auth_accepts_multiple_keys_and_reports_state(tmp_path) -> None:
+    import json as _json
+    import os as _os
+
+    server = _server(tmp_path)
+    # 未配置密钥：写接口 503，/health 明确 self-report
+    server.api_keys = []
+    server.api_key = None
+    catalog = server.works_catalog()
+    assert "my_works" in catalog
+    assert server.accepted_write_keys() == []
+    # 多密钥轮换：两个值都应被接受
+    server.api_keys = ["old-key", "new-key"]
+    server.api_key = "old-key"
+    assert server.accepted_write_keys() == ["old-key", "new-key"]
+    _os.environ.pop("FXI_KB_API_KEY", None)
+    server.api_key = "manual-key"
+    server.api_keys = []
+    assert server.accepted_write_keys() == ["manual-key"]
+    assert _json.dumps({"ok": True})

@@ -753,3 +753,47 @@ LLM 语义层在该网关无法交付（四种输出协议 × 四个模型全部
 
 1. `load_semantic_map` 原以 `(ns, sub, key)` 为键，同一 key 的 `alias` 与 `related_keys` 两行会**互相覆盖**（后读到的赢）。现在按 key 合并：转换型操作优先，`related_keys` 取并集。
 2. 时间机器（`_canonical_entries_from_changes`）从变更日志重放时用的是**解析时的原始 key**，导致已被 alias 合并掉的旧写法在 `entity` / 写作接口里"复活"。新增 `_remap_entry_key()` 在回放时套用同一张表，使历史查询与当前表口径一致。
+
+---
+
+## 14. 鉴权排错（401 / 503 到底是谁的问题）
+
+服务端把「有没有配置密钥」与「密钥对不对」分成两种响应，一眼可辨：
+
+| 现象 | 含义 | 处理 |
+|---|---|---|
+| `503` + `write API disabled: FXI_KB_API_KEY is not set on the server` | **服务端**没配密钥，写接口整体关闭（读接口不受影响） | 在服务端设置 `FXI_KB_API_KEY` 并重启 |
+| `401` + `invalid api key` + `received_key` | **服务端有密钥**，但请求头没带或值不匹配 | 客户端 `export FXI_KB_API_KEY=<与服务端相同的值>`，或 `-H "X-API-Key: ..."` |
+
+`GET /health` 现在会自我报告（无需密钥即可查看）：
+
+```bash
+curl -s https://kg.zmteams.site/health | jq .auth
+# {"write_enabled": true, "accepted_keys": 1}
+```
+
+`write_enabled=false` 就是 503 的根因；为 `true` 而你仍拿到 401，就是密钥不匹配。
+
+### 密钥轮换（不停机）
+
+`FXI_KB_API_KEY` 支持逗号分隔多值，先把新值加上，等客户端全部切过去再删旧值：
+
+```bash
+export FXI_KB_API_KEY="old-secret,new-secret"   # 两个都接受
+# 客户端逐个换成 new-secret 后
+export FXI_KB_API_KEY="new-secret"
+```
+
+### 启动日志
+
+```text
+serving data/kb/fxi_kb_prod.sqlite3 on http://127.0.0.1:8766
+write API enabled (1 key(s))
+note: LLM env is incomplete (FXI_KB_LLM_BASE_URL / _API_KEY / _MODEL); parsing and storyline generation will be unavailable.
+```
+
+密钥没配时会打印：
+
+```text
+WARNING: FXI_KB_API_KEY is not set — every write endpoint will answer 503 and any key will be rejected. Reads stay available.
+```
