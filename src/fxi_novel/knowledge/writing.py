@@ -342,6 +342,8 @@ def _fit(pack: dict, max_chars: int, min_chars: int = 0) -> dict:
     def size(payload: dict) -> int:
         return len(json.dumps(payload, ensure_ascii=False))
 
+    # Leave slack for the metadata keys that are added after trimming.
+    limit = max_chars - 80
     shrink_order = [
         ("information_gaps", "cognition"),
         ("information_gaps", "relations"),
@@ -351,7 +353,7 @@ def _fit(pack: dict, max_chars: int, min_chars: int = 0) -> dict:
         ("benchmark_rhythm", "beats"),
     ]
     for outer, inner in shrink_order:
-        while size(pack) > max_chars:
+        while size(pack) > limit:
             container = pack.get(outer)
             if not container:
                 break
@@ -365,8 +367,22 @@ def _fit(pack: dict, max_chars: int, min_chars: int = 0) -> dict:
                 target.pop()
             else:
                 break
+    # A late-book protagonist can carry dozens of abilities and items; when the
+    # list-level trims are exhausted, thin each person's panel instead.
+    while size(pack) > limit:
+        trimmed = False
+        for person in pack.get("capability_boundary_lock") or []:
+            for field in ("asset", "ability"):
+                if len(person.get(field) or []) > 4:
+                    person[field].pop()
+                    trimmed = True
+                    break
+            if trimmed:
+                break
+        if not trimmed:
+            break
     pack["chars"] = size(pack)
-    pack["within_budget"] = size(pack) <= max_chars
+    pack["within_budget"] = size({**pack, "within_budget": True}) <= max_chars
     if min_chars and size(pack) < min_chars:
         pack["under_target"] = True
     return pack
@@ -905,6 +921,7 @@ def intent_catalog() -> list[dict]:
         {"intent": "lore_check", "targets": "可选", "query_text": "关键词",
          "returns": "rule/map 条目 + 原文证据"},
     ]
+
 
 
 
