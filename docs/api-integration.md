@@ -699,9 +699,9 @@ python scripts/replay_canonical.py --database … --work 斗罗大陆   # 重放
 ### 13.4 母库线网覆盖现状（《斗罗大陆》）
 
 ```text
-批次: 20 份（batch:1-10 … batch:191-200），章节覆盖 ch1–200
-合计 237,483 字，单批 9,251–15,342 字
-全部 status=active、round=2、issues=[]，校验零告警
+批次: 26 份（batch:1-10 … batch:251-260），章节覆盖 ch1–260
+合计 306,987 字，单批 8,108–15,342 字
+全部 status=active、round=2、issues=[]，校验零告警，无章节号残留
 ```
 
 生成脚本：`scripts/build_storyline_batches.py --from-chapter 1 --to-chapter 200 --batch-size 10`（约 50 分钟 / 14 批，含缓存命中）。
@@ -714,5 +714,7 @@ python scripts/replay_canonical.py --database … --work 斗罗大陆   # 重放
 ch55 : total=7829  分热度档案=3931 | 上一章章节记忆=890  | 当前线网=3008
 ch120: total=7829  分热度档案=3876 | 上一章章节记忆=945  | 当前线网=3008
 ch200: total=7829  分热度档案=4131 | 上一章章节记忆=690  | 当前线网=3008
-ch260: total=7600  分热度档案=7010 | 上一章章节记忆=590  （线网过期＞40 章，不注入）
+ch260: total=7829  分热度档案=4231 | 上一章章节记忆=590  | 当前线网=3008
+ch330: total=7600  分热度档案=7010 | 上一章章节记忆=590  （线网落后＞40 章，不注入）
 ```
+
