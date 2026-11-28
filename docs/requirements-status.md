@@ -68,7 +68,7 @@
 
 ### 2.2 `细纲转线网1/2.txt` → `storyline_network`
 
-状态：**生成端可用，消费端未接入。**
+状态：**生成端可用，消费端已接入（2026-11-28）。**
 
 已实现：
 
@@ -83,11 +83,11 @@
 
 | 需求 | 现状 | 影响 |
 |---|---|---|
-| 线网进入 `/api/context` | 未固定接入 | 下一章生成用不到线网 |
-| 线网进入 `compile_archive` | 未固定模块 | 编译档案缺线网 |
-| 结构化 `kb_storyline*` | 只有文档 | 无法按线查询 |
+| ~~线网进入 `/api/context`~~ | **已接入**：`include_kinds` 可显式点名；默认自动带当前批次 | — |
+| ~~线网进入 `compile_archive`~~ | **已接入**：固定模块「当前线网」，`include_network=false` 可关 | — |
+| 结构化 `kb_storyline*` | 只有文档 | 无法按线查询（保留：文档已可 FTS 检索） |
 | 线与章节记忆交叉校验 | 无 | 线网可能与事实冲突 |
-| 二轮证据差异报告 | 只有假设清单 | 修正理由不可审计 |
+| ~~二轮证据差异报告~~ | **已保存**：`content.evidence_diff` 随工件入库 | — |
 | 马甲/并行线/耦合/爽点轮换 | 依赖 prompt | 无结构校验 |
 
 验收标准：
@@ -98,7 +98,7 @@
 
 ### 2.3 `长期档案更新.txt` → `archive_update`
 
-状态：**能生成新版本，但不是完整维护器。**
+状态：**完整维护器：审阅草稿 + 模块级 diff + 动态状态不叠加（2026-11-28）。**
 
 已实现：
 
@@ -112,9 +112,9 @@
 
 | 需求 | 现状 | 影响 |
 |---|---|---|
-| 更新判定草稿 | 只有最终档案 | 无法审阅改了什么 |
-| 模块级 diff | 无 | 不知道哪条被覆盖 |
-| `info_type=rule/dynamic/history` | 无 | 动态状态可能叠加 |
+| ~~更新判定草稿~~ | **已实现**：`content.review_draft` 三阶段草稿强制保留 | — |
+| ~~模块级 diff~~ | **已实现**：`content.module_diffs[]`（module/field/op/info_type/before/after） | — |
+| ~~`info_type=rule/dynamic/history`~~ | **已实现**：`dynamic` 禁止 `op=add`，写入即拒 | — |
 | 单一事实源/跨栏去重 | 无 | 同一事实多模块重复 |
 | POV 认知边界 | 无 | 作者/角色已知混用 |
 | 时态/预设隔离 | 无 | 未发生信息可能提前写入 |
@@ -166,13 +166,19 @@
 
 ### P0
 
-1. **`archive_update` 没有 diff/审阅**
-   - 影响：长期档案可能悄悄覆盖
-   - 处理：Phase 2
+1. ~~**`archive_update` 没有 diff/审阅**~~ ✅ **已关闭（2026-11-28）**
+   - `POST /api/documents`（kind=archive_update）强制归一为三块：
+     `review_draft` / `module_diffs` / `updated_archive_markdown`
+   - `module_diffs[].info_type=dynamic` 只允许 replace/remove/retire，禁止叠加
+   - 直写 `status=active` 也停在 `reviewed`；`/api/documents/review(accept)`
+     才生成新的 active `long_term_archive` 并 supersede 旧版
+   - 验收：`tests/test_external_artifacts.py`
 
-2. **线网未进入 context/compile**
-   - 影响：线网生成后没人用
-   - 处理：Phase 3
+2. ~~**线网未进入 context/compile**~~ ✅ **已关闭（2026-11-28）**
+   - `GET /api/context` 默认带当前批次线网；`include_kinds` 可显式限定读源
+   - 新增 `ref_work` + `ref_scope_key`：只读挂载另一部作品已审核的线网批次
+   - `POST /api/compile_archive` 固定输出「当前线网」模块
+   - 二轮修正的 `evidence_diff` 随工件保存，可审计
 
 3. **核心分类未完全统一**
    - 现状：`active_storyline/map/faction` 等模块分类仍在
@@ -202,9 +208,10 @@
 9. **prompt v4 未基线**
    - 影响：不知道模糊兼容是否降低质量
 
-10. **章节记忆投影不是单事务**
-    - 影响：中途失败可能留下部分记录
-    - 处理：先写新投影，成功后再删旧投影
+10. ~~**章节记忆投影不是单事务**~~ ✅ **已关闭（2026-11-28）**
+    - 投影改为单事务：先写新记录，落库成功后才清理旧投影
+    - 任一行写入失败整笔回滚，上一版投影原样保留
+    - 验收：`tests/test_external_artifacts.py::test_projection_write_is_atomic`
 
 ### P2
 
@@ -246,3 +253,55 @@
 7. 有文档
 
 只满足“模型能输出”不算完成。
+
+---
+
+## 7. 外部写作台（StoryForge）对接契约
+
+写作台用完整版提示词在本地／外部强模型跑完，把工件直接回写知识库。
+以下形态是**契约**，不再按书特判。
+
+### 7.1 工件种类与 scope
+
+| kind | scope_key | 说明 |
+|---|---|---|
+| `chapter_memory` | `chapter:<n>` | 章节记忆；`status=active` 时当场单事务投影 |
+| `long_term_archive` | `main` | 长期档案（唯一 active） |
+| `archive_update` | `main` | 待审草稿：三块结构，accept 后才晋升 |
+| `storyline_network` | `batch:<start>-<end>` | 线网批次（含 `evidence_diff`） |
+| `brainstorm_spec` | `global` | 线网转脑洞定稿 |
+| `chapter_beats` | `batch:<start>-<end>` | 线网转新书细纲批次 |
+
+不认识的 kind 仍然允许写入（保持旧调用方可用），但不享受上面的 scope 校验。
+
+### 7.2 审阅
+
+```http
+POST /api/documents/review
+{ "work": "...", "document_id": "...", "action": "accept", "note": "..." }
+```
+
+- 兼容旧写法 `{kind, scope_key, version}`
+- `accept`：同 `(work, kind, scope_key)` 旧 active 自动 supersede（I4）
+- `kind=chapter_memory`：触发单事务投影（先写新、再清理旧）
+- `kind=archive_update`：生成新的 active `long_term_archive`
+- `base_version` 不一致返回 409
+
+### 7.3 读
+
+- `GET /api/documents?work=&kind=&scope_key=`：不给 version/status 时**优先返回 active**
+- `GET /api/context?work=&chapter=&include_kinds=&ref_work=&ref_scope_key=`
+  - 同时点名 `canonical_archive` 与 `long_term_archive` 时只保留后者，另一个记入 `skipped_kinds`
+
+### 7.4 回滚（契约 I8）
+
+```http
+POST /api/works/{id}/rollback
+{ "work": "...", "from_chapter": 3 }
+```
+
+单事务完成：删 `chapter_index >= N` 的故事记录与快照 → supersede
+`source_chapter >= N` 的章节记忆／长期档案／线网 → 把 `source_chapter < N`
+的最近一版长期档案恢复为 active → 返回回执（含 `restored_archive`）。
+没有来源章节的档案版本不会被复活（无法证明早于 N）。
+

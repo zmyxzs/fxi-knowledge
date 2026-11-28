@@ -301,13 +301,24 @@ class FanficKBClient:
     def context(
         self, work: str, chapter: int, *,
         max_chars: int = 60_000, funnel: bool = True,
+        include_kinds: str | None = None,
+        ref_work: str | None = None, ref_scope_key: str | None = None,
     ) -> dict:
-        """`GET /api/context` —— 分级热度档案（Hot/Warm/Cold），总量封顶 8000 字。"""
-        return self._get("/api/context", params={
+        """`GET /api/context` —— 组装下一章上下文。
+
+        include_kinds 用逗号分隔白名单（如 ``long_term_archive,storyline_network``）；
+        ref_work + ref_scope_key 只读挂载另一部作品已审核的线网批次。
+        """
+        params: dict[str, Any] = {
             "work": work, "chapter": chapter, "max_chars": max_chars,
             "funnel": 1 if funnel else 0,
-        })
-
+        }
+        if include_kinds:
+            params["include_kinds"] = include_kinds
+        if ref_work and ref_scope_key:
+            params["ref_work"] = ref_work
+            params["ref_scope_key"] = ref_scope_key
+        return self._get("/api/context", params=params)
     def canon_horizon(self, work: str, *, window: int = 10) -> dict:
         """`GET /api/canon_horizon` —— 原著先知窗口（分叉之后 N 章的事件/机缘）。"""
         return self._get("/api/canon_horizon", params={"work": work, "window": window})
@@ -346,6 +357,54 @@ class FanficKBClient:
             "title": title,
             "content": content,
         }, timeout=timeout)
+
+    # ------------------------------------------------------- 工件直入与回滚
+
+    def save_document(
+        self, work: str, kind: str, scope_key: str, content: dict[str, Any], *,
+        markdown: str | None = None,
+        source_chapters: list[int] | None = None,
+        status: str = "draft", **fields: Any,
+    ) -> dict:
+        """`POST /api/documents` —— 外部强模型产出的工件直接入库。
+
+        ``kind=archive_update`` 会被归一为 review_draft / module_diffs /
+        updated_archive_markdown 三块，并强制停在待审状态。
+        """
+        body: dict[str, Any] = {
+            "work": work, "kind": kind, "scope_key": scope_key,
+            "content": content, "status": status,
+        }
+        if markdown is not None:
+            body["markdown"] = markdown
+        if source_chapters is not None:
+            body["source_chapters"] = source_chapters
+        body.update(fields)
+        return self._post("/api/documents", body)
+
+    def review_document(
+        self, work: str, document_id: str, *,
+        action: str = "accept", note: str | None = None,
+        base_version: int | None = None,
+    ) -> dict:
+        """`POST /api/documents/review` —— accept 后自动 supersede 旧 active 并投影。"""
+        body: dict[str, Any] = {
+            "work": work, "document_id": document_id, "action": action,
+        }
+        if note is not None:
+            body["note"] = note
+        if base_version is not None:
+            body["base_version"] = base_version
+        return self._post("/api/documents/review", body)
+
+    def rollback_work(self, work: str, from_chapter: int) -> dict:
+        """`POST /api/works/{id}/rollback` —— 契约 I8 单章回滚。"""
+        from urllib.parse import quote
+
+        return self._post(
+            f"/api/works/{quote(str(work), safe='')}/rollback",
+            {"work": work, "from_chapter": int(from_chapter)},
+        )
 
     def commit_and_check(self, work: str, chapter_index: int, title: str, content: str) -> dict:
         """提交并给出可直接判断的结论（便于上层自动重试或人工介入）。"""

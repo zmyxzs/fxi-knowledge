@@ -156,6 +156,23 @@ OPENAPI_SPEC: dict[str, Any] = {
             "put": {"summary": "Update work", "security": [{"ApiKeyAuth": []}]},
             "delete": {"summary": "Delete work", "security": [{"ApiKeyAuth": []}]},
         },
+        "/api/works/{id}/rollback": {
+            "post": {
+                "summary": "I8 single-chapter rollback",
+                "security": [{"ApiKeyAuth": []}],
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {
+                        "type": "object",
+                        "required": ["from_chapter"],
+                        "properties": {
+                            "work": {"type": "string"},
+                            "from_chapter": {"type": "integer", "minimum": 1},
+                        },
+                    }}},
+                },
+            },
+        },
         "/api/sources": {
             "get": {"summary": "List sources"},
             "post": {"summary": "Upload source", "security": [{"ApiKeyAuth": []}]},
@@ -197,7 +214,31 @@ OPENAPI_SPEC: dict[str, Any] = {
             "post": {"summary": "Save document artifact", "security": [{"ApiKeyAuth": []}]},
         },
         "/api/documents/review": {
-            "post": {"summary": "Accept or reject artifact", "security": [{"ApiKeyAuth": []}]},
+            "post": {
+                "summary": "Accept or reject artifact",
+                "security": [{"ApiKeyAuth": []}],
+                "requestBody": {
+                    "required": True,
+                    "content": {"application/json": {"schema": {
+                        "type": "object",
+                        "required": ["work", "action"],
+                        "properties": {
+                            "work": {"type": "string"},
+                            "document_id": {"type": "string"},
+                            "kind": {"type": "string"},
+                            "scope_key": {"type": "string"},
+                            "version": {"type": "integer"},
+                            "action": {"type": "string", "enum": ["accept", "reject"]},
+                            "note": {"type": "string"},
+                            "base_version": {"type": "integer"},
+                        },
+                        "anyOf": [
+                            {"required": ["document_id"]},
+                            {"required": ["kind", "scope_key", "version"]},
+                        ],
+                    }}},
+                },
+            },
         },
         "/api/documents/reproject": {
             "post": {"summary": "Replay chapter-memory projection", "security": [{"ApiKeyAuth": []}]},
@@ -216,6 +257,32 @@ OPENAPI_SPEC: dict[str, Any] = {
         "/api/openapi.json": {"get": {"summary": "OpenAPI document"}},
     },
 }
+
+
+def _document_text(document: dict) -> str:
+    """Best readable text for an artifact.
+
+    External writers often post structured ``content`` without a rendered
+    markdown; without this fallback such artifacts would silently contribute
+    nothing to /api/context.
+    """
+    text = str(document.get("content_markdown") or "").strip()
+    if text:
+        return text
+    content = document.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if not isinstance(content, dict):
+        return ""
+    if content.get("scenes"):
+        try:
+            from fxi_novel.knowledge.archive_extraction import render_chapter_memory
+            rendered = str(render_chapter_memory(content) or "").strip()
+            if rendered:
+                return rendered
+        except Exception:  # noqa: BLE001 - fall back to raw JSON below
+            pass
+    return json.dumps(content, ensure_ascii=False)
 
 
 def _chapter_from_title(title) -> int | None:
@@ -1018,6 +1085,16 @@ class KnowledgeServer:
             description=str(body.get("description") or ""),
         )
 
+    def work_exists(self, title: str | None) -> bool:
+        """Non-raising lookup: does this work title/id exist in this space?"""
+        wanted = str(title or "").strip()
+        if not wanted:
+            return False
+        return any(
+            row["title"] == wanted or row["id"] == wanted
+            for row in self.works()
+        )
+
     def resolve_work(self, title: str | None) -> dict:
         works = self.works()
         if not works:
@@ -1575,6 +1652,27 @@ class KnowledgeServer:
         read_layer = body.get("read_layer")
         if read_layer is not None and read_layer not in {"evidence", "canonical"}:
             raise ValueError("read_layer must be evidence or canonical")
+        # 拆书参考绑定与创作模式元数据（轻量，不参与核心查询路径）
+        space_role = body.get("space_role")
+        if space_role is not None:
+            space_role = str(space_role).strip()
+            if space_role not in archive.SPACE_ROLES:
+                raise ValueError(
+                    f"space_role must be one of {sorted(archive.SPACE_ROLES)}"
+                )
+        inspiration_work = body.get("inspiration_work")
+        if inspiration_work is not None:
+            inspiration_work = str(inspiration_work).strip() or None
+            if inspiration_work and not self.work_exists(inspiration_work):
+                raise ValueError(
+                    f"inspiration_work not found: {inspiration_work}"
+                )
+        current_chapter = body.get("current_chapter")
+        if current_chapter is not None:
+            if isinstance(current_chapter, bool) or not isinstance(current_chapter, int):
+                raise ValueError("current_chapter must be an integer")
+            if current_chapter < 1:
+                raise ValueError("current_chapter must be at least 1")
         return {
             "work": row["title"],
             **archive.set_work_profile(
@@ -1590,6 +1688,9 @@ class KnowledgeServer:
                 glossary=glossary,
                 allow_debt=allow_debt,
                 read_layer=read_layer,
+                space_role=space_role,
+                inspiration_work=inspiration_work,
+                current_chapter=current_chapter,
             ),
         }
 
@@ -1619,11 +1720,12 @@ class KnowledgeServer:
 
     def compile_archive(
         self, work: str | None, chapter: int, outline: str,
-        *, allow_future: bool = False,
+        *, allow_future: bool = False, include_network: bool = True,
     ) -> dict:
         row = self.resolve_work(work)
         result = archive.compile_archive(
-            self.db, row["id"], chapter, outline, allow_future=allow_future,
+            self.db, row["id"], chapter, outline,
+            allow_future=allow_future, include_network=include_network,
         )
         result["work"] = row["title"]
         return result
@@ -1748,10 +1850,25 @@ class KnowledgeServer:
     ) -> dict:
         row = self.resolve_work(work)
         if scope_key:
-            document = archive.get_document(
-                self.db, row["id"], str(kind or ""), str(scope_key),
-                version=version,
-            )
+            if version is not None:
+                document = archive.get_document(
+                    self.db, row["id"], str(kind or ""), str(scope_key),
+                    version=version,
+                )
+            elif status:
+                document = archive.get_document(
+                    self.db, row["id"], str(kind or ""), str(scope_key),
+                    status=status,
+                )
+            else:
+                # 不指定版本时优先给 active：写作台回写后 GET 到的应当就是
+                # 那份唯一生效版本，而不是一条已作废的历史版本。
+                document = archive.get_document(
+                    self.db, row["id"], str(kind or ""), str(scope_key),
+                    status="active",
+                ) or archive.get_document(
+                    self.db, row["id"], str(kind or ""), str(scope_key),
+                )
             return {"work": row["title"], "document": document}
         documents = archive.list_documents(
             self.db, row["id"], kind=kind, status=status,
@@ -1803,24 +1920,43 @@ class KnowledgeServer:
             prompt_version=body.get("prompt_version"),
             model=body.get("model"),
             schema_version=int(body.get("schema_version") or 1),
+            # 外部写作台直接回写 active 工件时，投影必须当场完成，
+            # 否则 /api/context 读到的还是上一版。
+            auto_project=True,
         )
         return {"work": row["title"], "document": document}
 
     def review_document(self, work: str | None, body: dict) -> dict:
         row = self.resolve_work(work)
+        document_id = str(body.get("document_id") or "").strip() or None
         version = body.get("version")
-        if version is None:
-            raise ValueError("version is required")
+        if document_id is None and version is None:
+            raise ValueError("document_id is required (or kind/scope_key/version)")
         base_version = body.get("base_version")
         document = archive.review_document(
             self.db, row["id"],
-            str(body.get("kind") or ""),
-            str(body.get("scope_key") or ""),
-            int(version),
+            str(body.get("kind") or "") or None,
+            str(body.get("scope_key") or "") or None,
+            int(version) if version is not None else None,
             str(body.get("action") or ""),
             base_version=int(base_version) if base_version is not None else None,
+            document_id=document_id,
+            note=(str(body["note"]) if body.get("note") is not None else None),
         )
         return {"work": row["title"], "document": document}
+
+    def rollback_work(
+        self, work: str | None, from_chapter: int,
+    ) -> dict:
+        """I8: roll the work back to just before ``from_chapter``."""
+        row = self.resolve_work(work)
+        chapter = int(from_chapter)
+        if chapter < 1:
+            raise ValueError("from_chapter must be at least 1")
+        receipt = archive.rollback_after_chapter(self.db, row["id"], chapter)
+        receipt["work"] = row["title"]
+        receipt["ok"] = True
+        return receipt
 
     def reproject_document(self, work: str | None, body: dict) -> dict:
         row = self.resolve_work(work)
@@ -1835,9 +1971,21 @@ class KnowledgeServer:
         )
         return {"work": row["title"], **result}
 
+    @staticmethod
+    def _normalize_kinds(include_kinds) -> set[str] | None:
+        if include_kinds is None:
+            return None
+        if isinstance(include_kinds, str):
+            items = [part.strip() for part in include_kinds.split(",")]
+        else:
+            items = [str(part).strip() for part in include_kinds]
+        kinds = {item for item in items if item}
+        return kinds or None
+
     def context(
         self, work: str | None, chapter: int | None, max_chars: int = 60_000,
-        *, funnel: bool = True,
+        *, funnel: bool = True, include_kinds=None,
+        ref_work: str | None = None, ref_scope_key: str | None = None,
     ) -> dict:
         row = self.resolve_work(work)
         chapter_index = (
@@ -1845,8 +1993,20 @@ class KnowledgeServer:
             else archive.next_chapter_index(self.db, row["id"])
         )
         max_chars = max(5_000, min(200_000, int(max_chars or 60_000)))
+        wanted = self._normalize_kinds(include_kinds)
+        ref_row = None
+        if ref_work or ref_scope_key:
+            if not (ref_work and ref_scope_key):
+                raise ValueError("ref_work and ref_scope_key must be given together")
+            if not self.work_exists(ref_work):
+                raise ValueError(f"ref_work not found: {ref_work}")
+            ref_row = self.resolve_work(ref_work)
+            if ref_row["id"] == row["id"]:
+                raise ValueError("ref_work must differ from work")
         cache_key = (
             "context", row["id"], chapter_index, funnel, max_chars,
+            tuple(sorted(wanted)) if wanted else None,
+            ref_row["id"] if ref_row else None, ref_scope_key,
             self._state_stamp(row["id"]),
         )
         if cache_key in self._read_cache:
@@ -1859,8 +2019,19 @@ class KnowledgeServer:
             read_layer = "canonical"
         candidates: list[tuple[str, str, dict | None, str]] = []
         funnel_report: dict | None = None
+        skipped_kinds: list[str] = []
+        if wanted is None:
+            want_canonical = want_archive_doc = True
+        else:
+            want_canonical = "canonical_archive" in wanted
+            want_archive_doc = "long_term_archive" in wanted
+            if want_canonical and want_archive_doc:
+                # 同一份事实同时拼旧 canonical 和 versioned 工件会重复膨胀且互相冲突，
+                # 显式要求两者时只保留可版本化的长期档案。
+                want_canonical = False
+                skipped_kinds.append("canonical_archive")
 
-        if read_layer == "canonical":
+        if read_layer == "canonical" and want_canonical:
             if funnel:
                 funnel_report = ContextFunnel(
                     self.db, row["id"], chapter_index,
@@ -1889,7 +2060,7 @@ class KnowledgeServer:
                     candidates.append((
                         "canonical_archive", "当前档案", None, canonical_text,
                     ))
-        else:
+        elif want_archive_doc:
             long_doc = archive.get_document(
                 self.db, row["id"], "long_term_archive", "main", status="active",
             )
@@ -1902,18 +2073,19 @@ class KnowledgeServer:
                 candidates.append(("long_term_archive", "长期档案", long_doc, text))
 
         chapter_doc = None
-        for index in range(chapter_index - 1, 0, -1):
-            candidate = archive.get_document(
-                self.db, row["id"], "chapter_memory", f"chapter:{index}",
-                status="active",
-            )
-            if candidate:
-                chapter_doc = candidate
-                break
+        if wanted is None or "chapter_memory" in wanted:
+            for index in range(chapter_index - 1, 0, -1):
+                candidate = archive.get_document(
+                    self.db, row["id"], "chapter_memory", f"chapter:{index}",
+                    status="active",
+                )
+                if candidate:
+                    chapter_doc = candidate
+                    break
         if chapter_doc:
             candidates.append((
                 "chapter_memory", "上一章章节记忆", chapter_doc,
-                str(chapter_doc.get("content_markdown") or ""),
+                _document_text(chapter_doc),
             ))
 
         if funnel_report is not None:
@@ -1922,9 +2094,10 @@ class KnowledgeServer:
 
         storyline_doc = None
         storyline_end = -1
-        for document in archive.list_documents(
+        want_storyline = wanted is None or "storyline_network" in wanted
+        for document in (archive.list_documents(
             self.db, row["id"], kind="storyline_network",
-        ):
+        ) if want_storyline else []):
             if document.get("status") != "active":
                 continue
             match = re.match(r"batch:(\d+)-(\d+)$", str(document.get("scope_key") or ""))
@@ -1939,18 +2112,46 @@ class KnowledgeServer:
                     storyline_end = end
                     storyline_doc = document
         if storyline_doc:
-            network_text = str(storyline_doc.get("content_markdown") or "")
+            network_text = _document_text(storyline_doc)
             candidates.append((
                 "storyline_network", "当前线网", storyline_doc,
                 network_text[: CONTEXT_NETWORK_CHAR_CAP],
             ))
 
+        ref_section = None
+        if ref_row is not None:
+            ref_doc = archive.get_document(
+                self.db, ref_row["id"], "storyline_network", str(ref_scope_key),
+                status="active",
+            )
+            if ref_doc is None:
+                raise ValueError(
+                    f"ref_scope_key not found or not active: {ref_scope_key}"
+                )
+            ref_text = _document_text(ref_doc)
+            if ref_text:
+                ref_section = {
+                    "work": ref_row["title"],
+                    "scope_key": ref_doc.get("scope_key"),
+                    "version": ref_doc.get("version"),
+                }
+                candidates.append((
+                    "ref_storyline_network",
+                    f"参考线网（只读 · {ref_row['title']} · {ref_doc.get('scope_key')}）",
+                    None,
+                    ref_text[: CONTEXT_NETWORK_CHAR_CAP],
+                ))
+
+        want_compiled = wanted is None or "compiled_archive" in wanted
         try:
             compiled = (
                 archive.compile_archive(
                     self.db, row["id"], chapter_index, "", allow_future=True,
+                    # 线网在这里已经是独立小节，编译档案里不再重复一份。
+                    include_network=False,
                 )["compiled_archive_markdown"]
-                if read_layer != "canonical" else ""
+                if (read_layer != "canonical" and want_archive_doc
+                    and want_compiled) else ""
             )
         except ValueError:
             compiled = ""
@@ -2019,6 +2220,9 @@ class KnowledgeServer:
             "sections": sections,
             "markdown": "\n\n".join(section["content"] for section in sections),
             "funnel": funnel_report,
+            "include_kinds": sorted(wanted) if wanted else None,
+            "skipped_kinds": skipped_kinds,
+            "ref": ref_section,
         }
         if len(self._read_cache) >= 64:
             self._read_cache.pop(next(iter(self._read_cache)))
@@ -3915,6 +4119,9 @@ def handler_for(server: KnowledgeServer):
                         int(chapter) if chapter else None,
                         int(max_chars) if max_chars else 60_000,
                         funnel=funnel,
+                        include_kinds=params.get("include_kinds"),
+                        ref_work=params.get("ref_work"),
+                        ref_scope_key=params.get("ref_scope_key"),
                     ))
                     return
                 if parsed.path == "/api/sources":
@@ -4060,9 +4267,14 @@ def handler_for(server: KnowledgeServer):
                     chapter = body.get("chapter_index")
                     if chapter is None:
                         raise ValueError("chapter_index is required")
+                    include_network = body.get("include_network")
                     self._json(server.compile_archive(
                         body.get("work"), int(chapter), str(body.get("outline") or ""),
                         allow_future=bool(body.get("allow_future")),
+                        include_network=(
+                            True if include_network is None
+                            else bool(include_network)
+                        ),
                     ))
                     return
                 if method == "POST" and parts == ["api", "audit"]:
@@ -4092,6 +4304,15 @@ def handler_for(server: KnowledgeServer):
                             str(body.get("base_scope_key") or "") or None
                         ),
                     ), 202)
+                    return
+                if (
+                    method == "POST" and len(parts) == 4
+                    and parts[:2] == ["api", "works"] and parts[3] == "rollback"
+                ):
+                    from_chapter = body.get("from_chapter", body.get("chapter_index"))
+                    if from_chapter is None:
+                        raise ValueError("from_chapter is required")
+                    self._json(server.rollback_work(parts[2], int(from_chapter)))
                     return
                 if len(parts) == 3 and parts[:2] == ["api", "works"]:
                     project_id = parts[2]

@@ -1145,44 +1145,19 @@ def _project_chapter_memory(
 ) -> dict:
     from . import archive
 
-    with db.transaction() as connection:
-        connection.execute(
-            """
-            DELETE FROM kb_story_record
-            WHERE work_id=? AND chapter_index=?
-              AND category IN ('scene','cognition','thread','state_delta')
-              AND json_extract(payload_json, '$.source_document_id') IS NOT NULL
-            """,
-            (work_id, chapter_index),
-        )
-    counts = {"scene": 0, "cognition": 0, "thread": 0, "state_delta": 0}
+    # Collect first, write once: the story records all land in one transaction
+    # (new rows in, stale rows out afterwards), so a crash can no longer leave a
+    # chapter half-projected.
+    rows: list[tuple[str, dict]] = []
     for scene in output.get("scenes") or []:
-        if not isinstance(scene, dict):
-            continue
-        archive.add_story_record(
-            db, work_id, "scene",
-            {**scene, "source_document_id": document_id},
-            chapter_index=chapter_index,
-        )
-        counts["scene"] += 1
+        if isinstance(scene, dict):
+            rows.append(("scene", {**scene, "source_document_id": document_id}))
     for item in output.get("cognition") or []:
-        if not isinstance(item, dict):
-            continue
-        archive.add_story_record(
-            db, work_id, "cognition",
-            {**item, "source_document_id": document_id},
-            chapter_index=chapter_index,
-        )
-        counts["cognition"] += 1
+        if isinstance(item, dict):
+            rows.append(("cognition", {**item, "source_document_id": document_id}))
     for item in output.get("unresolved") or []:
-        if not isinstance(item, dict):
-            continue
-        archive.add_story_record(
-            db, work_id, "thread",
-            {**item, "source_document_id": document_id},
-            chapter_index=chapter_index,
-        )
-        counts["thread"] += 1
+        if isinstance(item, dict):
+            rows.append(("thread", {**item, "source_document_id": document_id}))
     state_changes = []
     for delta in output.get("state_deltas") or []:
         if not isinstance(delta, dict):
@@ -1191,12 +1166,12 @@ def _project_chapter_memory(
         if category in {"resource", "item", "debt"}:
             state_changes.append({**delta, "kind": category})
         else:
-            archive.add_story_record(
-                db, work_id, "state_delta",
-                {**delta, "source_document_id": document_id},
-                chapter_index=chapter_index,
-            )
-            counts["state_delta"] += 1
+            rows.append((
+                "state_delta", {**delta, "source_document_id": document_id},
+            ))
+    counts = archive.write_chapter_records(
+        db, work_id, chapter_index, rows, document_id,
+    )
     if state_changes:
         apply_memory_output(db, work_id, chapter_index, {
             "state_changes": state_changes,

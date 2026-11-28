@@ -270,6 +270,17 @@ def ensure_schema(db: Any) -> None:
             connection.execute(
                 "ALTER TABLE kb_document ADD COLUMN usage_json TEXT"
             )
+        if "review_note" not in document_columns:
+            connection.execute(
+                "ALTER TABLE kb_document ADD COLUMN review_note TEXT"
+            )
+        works_meta_columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(kb_works_meta)")
+        }
+        if "inspiration_work" not in works_meta_columns:
+            connection.execute(
+                "ALTER TABLE kb_works_meta ADD COLUMN inspiration_work TEXT"
+            )
     try:
         with db.transaction() as connection:
             connection.execute(
@@ -381,6 +392,9 @@ def set_work_profile(
     read_layer: str | None = None,
     parent_work_id: str | None = None,
     divergence_chapter: int | None = None,
+    space_role: str | None = None,
+    inspiration_work: str | None = None,
+    current_chapter: int | None = None,
 ) -> dict:
     existing = get_work_profile(db, work_id)
     if work_type is None:
@@ -419,6 +433,10 @@ def set_work_profile(
         divergence_chapter = existing.get("divergence_chapter")
     if divergence_chapter is not None:
         divergence_chapter = int(divergence_chapter)
+    if current_chapter is not None:
+        current_chapter = int(current_chapter)
+        if current_chapter < 1:
+            raise ValueError("current_chapter must be at least 1")
 
     def clean(values: list[str]) -> list[str]:
         return list(dict.fromkeys(
@@ -460,6 +478,15 @@ def set_work_profile(
                 parent_work_id or None, divergence_chapter,
             ),
         )
+    if space_role is not None or inspiration_work is not None or current_chapter is not None:
+        meta_fields: dict[str, Any] = {}
+        if space_role is not None:
+            meta_fields["work_type"] = work_type_from_space_role(space_role)
+        if inspiration_work is not None:
+            meta_fields["inspiration_work"] = inspiration_work
+        if current_chapter is not None:
+            meta_fields["current_chapter"] = current_chapter
+        upsert_works_meta(db, work_id, **meta_fields)
     return get_work_profile(db, work_id)
 
 
@@ -467,9 +494,41 @@ WORK_KIND_REFERENCE = "reference_canon"
 WORK_KIND_AUTHOR = "author_work"
 WORK_MODES = {"fanfic", "original"}
 WORK_KINDS = {WORK_KIND_REFERENCE, WORK_KIND_AUTHOR}
+
+# 对外（写作台）用的空间角色词表，与既有 work_type 一一对应，不新增真源。
+SPACE_ROLE_REFERENCE = "reference_study"
+SPACE_ROLE_AUTHOR = "author_work"
+SPACE_ROLES = {SPACE_ROLE_REFERENCE, SPACE_ROLE_AUTHOR}
+_SPACE_ROLE_TO_WORK_TYPE = {
+    SPACE_ROLE_REFERENCE: WORK_KIND_REFERENCE,
+    WORK_KIND_REFERENCE: WORK_KIND_REFERENCE,
+    SPACE_ROLE_AUTHOR: WORK_KIND_AUTHOR,
+    WORK_KIND_AUTHOR: WORK_KIND_AUTHOR,
+}
+_WORK_TYPE_TO_SPACE_ROLE = {
+    WORK_KIND_REFERENCE: SPACE_ROLE_REFERENCE,
+    WORK_KIND_AUTHOR: SPACE_ROLE_AUTHOR,
+}
+
+
+def work_type_from_space_role(space_role: str) -> str:
+    role = str(space_role or "").strip()
+    if role not in _SPACE_ROLE_TO_WORK_TYPE:
+        raise ValueError(
+            f"space_role must be one of {sorted(SPACE_ROLES)}, got '{role}'"
+        )
+    return _SPACE_ROLE_TO_WORK_TYPE[role]
+
+
+def space_role_from_work_type(work_type: str | None) -> str:
+    return _WORK_TYPE_TO_SPACE_ROLE.get(
+        str(work_type or "").strip(), SPACE_ROLE_AUTHOR,
+    )
+
+
 WORKS_META_FIELDS = (
     "title", "work_type", "mode", "parent_work_id", "fork_at_chapter",
-    "current_chapter", "protagonist", "settings",
+    "current_chapter", "protagonist", "settings", "inspiration_work",
 )
 
 
@@ -501,6 +560,9 @@ def upsert_works_meta(db: Any, work_id: str, **fields: Any) -> dict:
         fields.get("current_chapter", current.get("current_chapter") or 1) or 1
     )
     settings = fields.get("settings", current.get("settings") or [])
+    inspiration = fields.get("inspiration_work", current.get("inspiration_work"))
+    if inspiration is not None:
+        inspiration = str(inspiration).strip() or None
     now = _now()
     with db.transaction() as connection:
         connection.execute(
@@ -508,8 +570,8 @@ def upsert_works_meta(db: Any, work_id: str, **fields: Any) -> dict:
             INSERT INTO kb_works_meta(
                 work_id, title, work_type, mode, parent_work_id,
                 fork_at_chapter, current_chapter, protagonist,
-                settings_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                settings_json, created_at, updated_at, inspiration_work
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(work_id) DO UPDATE SET
                 title=excluded.title, work_type=excluded.work_type,
                 mode=excluded.mode, parent_work_id=excluded.parent_work_id,
@@ -517,7 +579,8 @@ def upsert_works_meta(db: Any, work_id: str, **fields: Any) -> dict:
                 current_chapter=excluded.current_chapter,
                 protagonist=excluded.protagonist,
                 settings_json=excluded.settings_json,
-                updated_at=excluded.updated_at
+                updated_at=excluded.updated_at,
+                inspiration_work=excluded.inspiration_work
             """,
             (
                 work_id,
@@ -525,6 +588,7 @@ def upsert_works_meta(db: Any, work_id: str, **fields: Any) -> dict:
                 work_type, mode, parent or None, fork, chapter,
                 fields.get("protagonist", current.get("protagonist")) or None,
                 json.dumps(list(settings), ensure_ascii=False), now, now,
+                inspiration,
             ),
         )
     return get_works_meta(db, work_id) or {}
@@ -643,6 +707,16 @@ def get_work_profile(db: Any, work_id: str) -> dict:
         row = connection.execute(
             "SELECT * FROM kb_work_profile WHERE work_id = ?", (work_id,),
         ).fetchone()
+    meta = get_works_meta(db, work_id) or {}
+    space_role = space_role_from_work_type(meta.get("work_type"))
+    extra = {
+        "space_role": space_role,
+        "inspiration_work": meta.get("inspiration_work") or None,
+        "current_chapter": (
+            int(meta["current_chapter"])
+            if meta.get("current_chapter") is not None else None
+        ),
+    }
     if row is None:
         return {
             "work_id": work_id, "work_type": DEFAULT_WORK_TYPE, "genre": None,
@@ -653,6 +727,7 @@ def get_work_profile(db: Any, work_id: str) -> dict:
             "glossary": [],
             "allow_debt": DEFAULT_ALLOW_DEBT,
             "read_layer": "evidence",
+            **extra,
         }
     profile = dict(row)
     profile["resource_units"] = json.loads(profile.pop("resource_units_json", "[]") or "[]")
@@ -667,6 +742,7 @@ def get_work_profile(db: Any, work_id: str) -> dict:
     profile["glossary"] = json.loads(profile.pop("glossary_json", "[]") or "[]")
     profile["allow_debt"] = bool(profile.pop("allow_debt", 0))
     profile["read_layer"] = str(profile.get("read_layer") or "evidence")
+    profile.update(extra)
     return profile
 
 
@@ -1083,26 +1159,81 @@ def get_snapshot(
     return result
 
 
+def get_document_by_id(db: Any, work_id: str, document_id: str) -> dict | None:
+    with db.connection() as connection:
+        row = connection.execute(
+            "SELECT * FROM kb_document WHERE work_id=? AND id=?",
+            (work_id, str(document_id)),
+        ).fetchone()
+    if row is None:
+        return None
+    return _document_row(row)
+
+
+def materialize_archive_update(
+    db: Any, work_id: str, document: dict,
+) -> dict | None:
+    """Turn an accepted ``archive_update`` into the work's active archive.
+
+    The update artifact itself stays a reviewable proposal; accepting it writes
+    the merged markdown as a new ``long_term_archive`` version, which supersedes
+    the previous one (I4: one active archive per work).
+    """
+    content = document.get("content") or {}
+    if not isinstance(content, dict):
+        return None
+    markdown = str(content.get("updated_archive_markdown") or "").strip()
+    if not markdown:
+        return None
+    return save_document(
+        db, work_id, "long_term_archive", "main",
+        {
+            "archive": markdown,
+            "module_diffs": content.get("module_diffs") or [],
+            "source_archive_update": document["id"],
+        },
+        markdown=markdown,
+        source_chapters=list(document.get("source_chapters") or []),
+        status="active",
+        prompt_name=document.get("prompt_name"),
+        prompt_version=document.get("prompt_version"),
+        model=document.get("model"),
+        schema_version=max(2, int(document.get("schema_version") or 1)),
+    )
+
+
 def review_document(
-    db: Any, work_id: str, kind: str, scope_key: str, version: int,
-    action: str, *, base_version: int | None = None,
+    db: Any, work_id: str, kind: str | None = None,
+    scope_key: str | None = None, version: int | None = None,
+    action: str = "", *, base_version: int | None = None,
+    document_id: str | None = None, note: str | None = None,
 ) -> dict:
     if action not in {"accept", "reject"}:
         raise ValueError("action must be accept or reject")
-    document = get_document(
-        db, work_id, kind, scope_key, version=int(version),
-    )
+    if document_id:
+        document = get_document_by_id(db, work_id, document_id)
+    else:
+        if not kind or not scope_key or version is None:
+            raise ValueError(
+                "document_id is required (or kind + scope_key + version)"
+            )
+        document = get_document(
+            db, work_id, kind, scope_key, version=int(version),
+        )
     if document is None:
         raise ValueError("document not found")
+    kind = str(document["kind"])
+    scope_key = str(document["scope_key"])
+    version = int(document["version"])
     if document["status"] in {"superseded", "rejected"}:
         raise ValueError(f"document is {document['status']}")
     if action == "reject":
         with db.transaction() as connection:
             connection.execute(
-                "UPDATE kb_document SET status='rejected' WHERE id=?",
-                (document["id"],),
+                "UPDATE kb_document SET status='rejected', review_note=? WHERE id=?",
+                (note, document["id"]),
             )
-        return get_document(db, work_id, kind, scope_key, version=int(version)) or {}
+        return get_document_by_id(db, work_id, document["id"]) or {}
     active = get_document(db, work_id, kind, scope_key, status="active")
     current_version = active["version"] if active else 0
     if base_version is not None and int(base_version) != int(current_version):
@@ -1119,14 +1250,33 @@ def review_document(
             (work_id, kind, scope_key, int(version)),
         )
         connection.execute(
-            "UPDATE kb_document SET status='active' WHERE id=?",
-            (document["id"],),
+            "UPDATE kb_document SET status='active', review_note=? WHERE id=?",
+            (note, document["id"]),
         )
-    return get_document(db, work_id, kind, scope_key, version=int(version)) or {}
+    reviewed = get_document_by_id(db, work_id, document["id"]) or {}
+    # Accepting a chapter memory or an archive update is the moment the artifact
+    # becomes readable: project/materialize here, not inside the writer's call.
+    if kind == "chapter_memory":
+        projected = project_document(db, work_id, reviewed)
+        reviewed["projection"] = projected.get("projection")
+        reviewed["projection_error"] = projected.get("projection_error")
+    elif kind == "archive_update":
+        materialized = materialize_archive_update(db, work_id, reviewed)
+        if materialized:
+            reviewed["materialized_document"] = materialized
+    return reviewed
 
 
 def rollback_after_chapter(db: Any, work_id: str, chapter_index: int) -> dict:
-    """Delete snapshots/story records and invalidate artifacts at or after a chapter."""
+    """Delete snapshots/story records and invalidate artifacts at or after a chapter.
+
+    I8: the whole rollback runs in one transaction — either every piece (story
+    records, snapshots, chapter memory, archive, network) moves back together,
+    or nothing does. After the invalidation step the newest archive that still
+    predates ``chapter_index`` is restored as the active one, so reading the work
+    never lands on a version that already contains the rewritten chapter.
+    """
+    chapter_index = int(chapter_index)
     with db.transaction() as connection:
         superseded = connection.execute(
             """
@@ -1136,7 +1286,8 @@ def rollback_after_chapter(db: Any, work_id: str, chapter_index: int) -> dict:
                 (kind='chapter_memory'
                  AND scope_key LIKE 'chapter:%'
                  AND CAST(substr(scope_key, 9) AS INTEGER) >= ?)
-                OR (kind='long_term_archive'
+                OR (kind IN ('long_term_archive','archive_update')
+                    AND scope_key='main'
                     AND (
                       json_array_length(source_chapters_json) = 0
                       OR EXISTS (
@@ -1144,12 +1295,12 @@ def rollback_after_chapter(db: Any, work_id: str, chapter_index: int) -> dict:
                         WHERE CAST(value AS INTEGER) >= ?
                       )
                     ))
-                OR (kind='storyline_network'
+                OR (kind IN ('storyline_network','chapter_beats')
                     AND scope_key LIKE 'batch:%-%'
                     AND CAST(substr(scope_key, instr(scope_key, '-') + 1) AS INTEGER) >= ?)
               )
             """,
-            (work_id, int(chapter_index), int(chapter_index), int(chapter_index)),
+            (work_id, chapter_index, chapter_index, chapter_index),
         ).rowcount
         snapshots = connection.execute(
             "DELETE FROM kb_entity_snapshot WHERE work_id=? AND chapter_index>=?",
@@ -1159,10 +1310,50 @@ def rollback_after_chapter(db: Any, work_id: str, chapter_index: int) -> dict:
             "DELETE FROM kb_story_record WHERE work_id=? AND chapter_index>=?",
             (work_id, chapter_index),
         ).rowcount
+
+        restored = None
+        candidates = connection.execute(
+            """
+            SELECT id, version, source_chapters_json FROM kb_document
+            WHERE work_id=? AND kind='long_term_archive' AND scope_key='main'
+            ORDER BY version DESC
+            """,
+            (work_id,),
+        ).fetchall()
+        for candidate in candidates:
+            chapters = json.loads(candidate["source_chapters_json"] or "[]")
+            # 没有来源章节的版本无法证明「早于 N」，一律不复活：
+            # 宁可让 context 回落到 canonical，也不能把可疑版本重新设成 active。
+            if not chapters:
+                continue
+            if any(int(value) >= chapter_index for value in chapters):
+                continue
+            connection.execute(
+                """
+                UPDATE kb_document SET status='superseded'
+                WHERE work_id=? AND kind='long_term_archive' AND scope_key='main'
+                  AND status='active' AND id!=?
+                """,
+                (work_id, candidate["id"]),
+            )
+            connection.execute(
+                "UPDATE kb_document SET status='active' WHERE id=?",
+                (candidate["id"],),
+            )
+            restored = {
+                "id": candidate["id"],
+                "version": int(candidate["version"]),
+                "source_chapters": chapters,
+            }
+            break
+
     return {
+        "work_id": work_id,
+        "from_chapter": chapter_index,
         "deleted_snapshots": snapshots,
         "deleted_story_records": records,
         "superseded_documents": superseded,
+        "restored_archive": restored,
     }
 
 
@@ -1274,6 +1465,80 @@ def add_story_record(
         "id": record_id, "category": category,
         "chapter_index": chapter_index, "entry_key": entry_key, "layer": layer,
     }
+
+
+def write_chapter_records(
+    db: Any, work_id: str, chapter_index: int,
+    rows: list[tuple[str, dict]], document_id: str,
+    *, replace_existing: bool = True,
+) -> dict:
+    """Write one chapter's projected records in a single transaction.
+
+    Order matters (P1#10): the new rows are written first, and only after they
+    are all in place are stale rows from earlier documents removed. A failure
+    anywhere rolls the whole unit back, so the chapter keeps its previous
+    projection instead of ending up half-written.
+    """
+    projected_categories = ("scene", "cognition", "thread", "state_delta")
+    counts = {category: 0 for category in projected_categories}
+    with db.transaction() as connection:
+        existing: dict[str, Any] = {}
+        for row in connection.execute(
+            """
+            SELECT id, category, chapter_index, payload_json
+            FROM kb_story_record
+            WHERE work_id=? AND layer='evidence' AND category IN (?, ?, ?, ?)
+            """,
+            (work_id, *projected_categories),
+        ):
+            existing[_story_record_key(
+                row["category"],
+                json.loads(row["payload_json"] or "{}"),
+                row["chapter_index"],
+            )] = row["id"]
+        for category, payload in rows:
+            key = _story_record_key(category, payload, chapter_index)
+            payload_json = json.dumps(payload, ensure_ascii=False)
+            record_id = existing.get(key)
+            if record_id is not None:
+                connection.execute(
+                    """
+                    UPDATE kb_story_record
+                    SET payload_json=?, chapter_index=?, status='active'
+                    WHERE id=?
+                    """,
+                    (payload_json, chapter_index, record_id),
+                )
+            else:
+                record_id = uuid.uuid4().hex
+                connection.execute(
+                    """
+                    INSERT INTO kb_story_record(
+                        id, work_id, chapter_index, category, payload_json,
+                        entry_key, layer, module, info_type, origin, revision,
+                        status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 'evidence', NULL, NULL, NULL, 1,
+                              'active', ?)
+                    """,
+                    (
+                        record_id, work_id, chapter_index, category,
+                        payload_json, None, _now(),
+                    ),
+                )
+                existing[key] = record_id
+            counts[category] = counts.get(category, 0) + 1
+        if replace_existing:
+            connection.execute(
+                f"""
+                DELETE FROM kb_story_record
+                WHERE work_id=? AND chapter_index=?
+                  AND category IN ({", ".join("?" for _ in projected_categories)})
+                  AND json_extract(payload_json, '$.source_document_id') IS NOT NULL
+                  AND json_extract(payload_json, '$.source_document_id') != ?
+                """,
+                (work_id, chapter_index, *projected_categories, document_id),
+            )
+    return counts
 
 
 def drop_legacy_chapter_records(db: Any, work_id: str) -> dict:
@@ -3508,9 +3773,155 @@ def list_story_records(
 
 _DOCUMENT_STATUSES = {"draft", "reviewed", "active", "rejected", "superseded"}
 
+# 外部写作台直接写回的工件种类。前四种是既有链路，后两种供 StoryForge
+# 把「线网转脑洞定稿」和「线网转新书细纲批次」的产出直接入库。
+DOCUMENT_KINDS = {
+    "chapter_memory",
+    "storyline_network",
+    "long_term_archive",
+    "archive_update",
+    "brainstorm_spec",
+    "chapter_beats",
+}
+
+_CHAPTER_SCOPE = re.compile(r"^chapter:(\d+)$")
+_BATCH_SCOPE = re.compile(r"^batch:(\d+)-(\d+)$")
+
+# 需要固定形态的 scope_key；其余种类保持宽松，避免挡住既有调用方。
+_SCOPE_RULES = {
+    "chapter_memory": ("chapter", _CHAPTER_SCOPE),
+    "long_term_archive": ("main", None),
+    "archive_update": ("main", None),
+    "brainstorm_spec": ("global", None),
+    "storyline_network": ("batch", _BATCH_SCOPE),
+    "chapter_beats": ("batch", _BATCH_SCOPE),
+}
+
+_ARCHIVE_UPDATE_OPS = {"add", "replace", "remove", "retire"}
+_ARCHIVE_UPDATE_INFO_TYPES = {"rule", "dynamic", "history"}
+# 动态状态（位置/伤势/情绪/当前持有/短期计划）只能以新换旧，禁止叠加。
+_STACKING_FORBIDDEN_INFO_TYPES = {"dynamic"}
+
 
 class DocumentConflictError(Exception):
     """Raised when a document review is based on a stale active version."""
+
+
+def normalize_document_scope(kind: str, scope_key: str) -> str:
+    """Normalize/validate ``scope_key`` for the kinds the contract fixes.
+
+    Unknown kinds stay as-is: the store is deliberately tolerant so existing
+    writers do not break when they invent a new artifact type, but the six
+    contracted kinds must use the agreed scope shape.
+    """
+    kind = str(kind or "").strip()
+    scope = str(scope_key or "").strip()
+    rule = _SCOPE_RULES.get(kind)
+    if rule is None:
+        return scope
+    fixed, pattern = rule
+    if pattern is None:
+        if scope and scope != fixed:
+            raise ValueError(
+                f"scope_key for {kind} must be '{fixed}', got '{scope}'"
+            )
+        return fixed
+    if not scope:
+        raise ValueError(f"scope_key is required for {kind}")
+    match = pattern.match(scope)
+    if not match:
+        shape = "chapter:<n>" if fixed == "chapter" else "batch:<start>-<end>"
+        raise ValueError(f"scope_key for {kind} must look like {shape}, got '{scope}'")
+    if fixed == "batch":
+        start, end = int(match.group(1)), int(match.group(2))
+        if start < 1 or end < start:
+            raise ValueError(
+                f"scope_key for {kind} has an invalid range: {scope}"
+            )
+        return f"batch:{start}-{end}"
+    return f"chapter:{int(match.group(1))}"
+
+
+def _coerce_diffs(raw: Any) -> list[dict]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError("module_diffs must be a list")
+    return [item for item in raw if isinstance(item, dict)]
+
+
+def normalize_archive_update_content(content: Any) -> dict:
+    """Guarantee the three reviewable blocks of a ``archive_update`` artifact.
+
+    Accepts both the legacy ``{draft, archive}`` shape and the structured shape
+    ``{review_draft, module_diffs, updated_archive_markdown}`` so external writers
+    can upgrade gradually, while the stored artifact always carries all three.
+    """
+    if not isinstance(content, dict):
+        raise ValueError("archive_update content must be an object")
+    normalized = dict(content)
+
+    review_draft = str(
+        normalized.get("review_draft")
+        or normalized.get("draft")
+        or ""
+    ).strip()
+    updated_markdown = str(
+        normalized.get("updated_archive_markdown")
+        or normalized.get("archive")
+        or ""
+    ).strip()
+
+    raw_diffs = _coerce_diffs(normalized.get("module_diffs"))
+    if not raw_diffs and isinstance(normalized.get("changes"), list):
+        # Legacy ``changes`` entries are the closest thing to a module diff.
+        raw_diffs = [
+            item for item in normalized["changes"] if isinstance(item, dict)
+        ]
+    diffs: list[dict] = []
+    for index, item in enumerate(raw_diffs):
+        module = str(item.get("module") or "").strip()
+        if not module:
+            raise ValueError(f"module_diffs[{index}] is missing module")
+        info_type = str(item.get("info_type") or "rule").strip().lower()
+        if info_type not in _ARCHIVE_UPDATE_INFO_TYPES:
+            raise ValueError(
+                f"module_diffs[{index}].info_type must be one of "
+                f"{sorted(_ARCHIVE_UPDATE_INFO_TYPES)}"
+            )
+        op = str(item.get("op") or "replace").strip().lower()
+        if op == "upsert":
+            op = "replace"
+        if op not in _ARCHIVE_UPDATE_OPS:
+            raise ValueError(
+                f"module_diffs[{index}].op must be one of "
+                f"{sorted(_ARCHIVE_UPDATE_OPS)}"
+            )
+        if info_type in _STACKING_FORBIDDEN_INFO_TYPES and op in {"add"}:
+            # Dynamic state is "current truth", not history: adding it would
+            # stack yesterday's location/injury/mood on top of today's.
+            raise ValueError(
+                f"module_diffs[{index}]: info_type=dynamic must replace the "
+                f"previous state (op=replace/remove/retire), got op={op}"
+            )
+        diffs.append({
+            **item,
+            "module": module,
+            "field": str(item.get("field") or ""),
+            "op": op,
+            "info_type": info_type,
+            "before": item.get("before"),
+            "after": item.get("after"),
+        })
+
+    if not review_draft and not updated_markdown:
+        raise ValueError(
+            "archive_update needs review_draft or updated_archive_markdown"
+        )
+    normalized["review_draft"] = review_draft
+    normalized["module_diffs"] = diffs
+    normalized["updated_archive_markdown"] = updated_markdown
+    return normalized
 
 
 def save_document(
@@ -3526,14 +3937,27 @@ def save_document(
     projection_error: str | None = None,
     warnings: list[str] | None = None,
     usage: dict | None = None,
+    review_note: str | None = None,
+    auto_project: bool = False,
 ) -> dict:
     """Store a versioned document artifact (chapter memory, archive, line network)."""
     kind = kind.strip()
-    scope_key = scope_key.strip()
+    scope_key = normalize_document_scope(kind, scope_key)
     if not kind or not scope_key:
         raise ValueError("kind and scope_key are required")
     if status not in _DOCUMENT_STATUSES:
         raise ValueError(f"status must be one of {sorted(_DOCUMENT_STATUSES)}")
+    if kind not in DOCUMENT_KINDS:
+        # 不拦未知种类（旧调用方仍可用），但留痕，方便以后收敛。
+        warnings = list(warnings or [])
+        warnings.append(f"unknown artifact kind: {kind}")
+    if kind == "archive_update":
+        content = normalize_archive_update_content(content)
+        # An archive update is a proposal: it only becomes the work's single
+        # active long_term_archive after a human review accepts it.
+        if status == "active":
+            status = "reviewed"
+        markdown = markdown or str(content.get("updated_archive_markdown") or "")
     document_id = uuid.uuid4().hex
     with db.transaction() as connection:
         row = connection.execute(
@@ -3559,8 +3983,8 @@ def save_document(
                 content_json, content_markdown, source_chapters_json,
                 prompt_name, prompt_version, model, schema_version,
                 projection_status, projection_error, warnings_json,
-                usage_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                usage_json, created_at, review_note
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 document_id, work_id, kind, scope_key, version, status,
@@ -3570,15 +3994,21 @@ def save_document(
                 projection_status, projection_error,
                 json.dumps(warnings or [], ensure_ascii=False),
                 json.dumps(usage, ensure_ascii=False) if usage else None, _now(),
+                review_note,
             ),
         )
         _index_document(
             connection, document_id, work_id, kind, scope_key,
             markdown or json.dumps(content, ensure_ascii=False),
         )
-    return get_document(
+    document = get_document(
         db, work_id, kind, scope_key, version=version,
     )
+    if auto_project and status == "active" and kind == "chapter_memory":
+        return project_document(
+            db, work_id, document, markdown=markdown,
+        )["document"]
+    return document
 
 
 def get_document(
@@ -3643,11 +4073,56 @@ def set_document_projection(
     return _document_row(row)
 
 
+def project_document(
+    db: Any, work_id: str, document: dict, *, markdown: str | None = None,
+) -> dict:
+    """Project one active ``chapter_memory`` artifact into ``kb_story_record``.
+
+    The projection itself runs in a single transaction (new rows first, stale
+    rows removed only after the new ones are in place), so a mid-way failure
+    leaves the previous projection intact instead of a half-written chapter.
+    """
+    from .archive_extraction import _project_chapter_memory
+
+    if not document:
+        raise ValueError("document not found")
+    kind = str(document.get("kind") or "")
+    if kind != "chapter_memory":
+        return {"document": document, "projection_error": None, "skipped": True}
+    if document.get("status") != "active":
+        return {"document": document, "projection_error": None, "skipped": True}
+    match = _CHAPTER_SCOPE.match(str(document.get("scope_key") or ""))
+    if not match:
+        raise ValueError("invalid chapter_memory scope_key")
+    chapter_index = int(match.group(1))
+    content = document.get("content")
+    if not isinstance(content, (dict, list)):
+        raise ValueError("document content is not an object")
+    output = content if isinstance(content, dict) else {
+        "scenes": content, "cognition": [], "unresolved": [], "state_deltas": [],
+    }
+    try:
+        projection = _project_chapter_memory(
+            db, work_id, chapter_index, output, document["id"],
+        )
+    except Exception as exc:  # noqa: BLE001 - keep the artifact, expose on it
+        error = f"{type(exc).__name__}: {exc}"
+        return {
+            "document": set_document_projection(
+                db, document["id"], "failed", error,
+            ),
+            "projection_error": error,
+        }
+    return {
+        "document": set_document_projection(db, document["id"], "done"),
+        "projection": projection,
+        "projection_error": None,
+    }
+
+
 def reproject_document(
     db: Any, work_id: str, kind: str, scope_key: str, version: int,
 ) -> dict:
-    from .archive_extraction import _project_chapter_memory
-
     document = get_document(
         db, work_id, kind, scope_key, version=int(version),
     )
@@ -3657,34 +4132,13 @@ def reproject_document(
         raise ValueError("only chapter_memory can be reprojected")
     if document["status"] != "active":
         raise ValueError("only active documents can be reprojected")
-    match = re.match(r"chapter:(\d+)$", scope_key)
-    if not match:
-        raise ValueError("invalid chapter_memory scope_key")
-    chapter_index = int(match.group(1))
-    content = document.get("content")
-    if not isinstance(content, dict):
-        raise ValueError("document content is not an object")
-    try:
-        projection = _project_chapter_memory(
-            db, work_id, chapter_index, content, document["id"],
-        )
-    except Exception as exc:  # noqa: BLE001 - expose on the document
-        set_document_projection(
-            db, document["id"], "failed", f"{type(exc).__name__}: {exc}",
-        )
-        return {
-            "document": get_document(
-                db, work_id, kind, scope_key, version=int(version),
-            ),
-            "projection_error": f"{type(exc).__name__}: {exc}",
-        }
-    set_document_projection(db, document["id"], "done")
-    return {
-        "document": get_document(
-            db, work_id, kind, scope_key, version=int(version),
-        ),
-        "projection": projection,
-    }
+    result = project_document(db, work_id, document)
+    payload = {"document": result["document"]}
+    if result.get("projection_error"):
+        payload["projection_error"] = result["projection_error"]
+    else:
+        payload["projection"] = result.get("projection")
+    return payload
 
 
 def search_documents(
@@ -3776,9 +4230,31 @@ def _document_row(row: Any) -> dict:
     return item
 
 
+def _storyline_network_markdown(
+    db: Any, work_id: str, chapter_index: int,
+) -> str:
+    """Markdown of the active storyline batch that covers ``chapter_index``.
+
+    The network is an artifact, not a story record: compile-time consumers read
+    it through this helper so there is exactly one place that decides which
+    batch is "current".
+    """
+    best: tuple[int, str] = (-1, "")
+    for document in list_documents(db, work_id, kind="storyline_network"):
+        if document.get("status") != "active":
+            continue
+        match = _BATCH_SCOPE.match(str(document.get("scope_key") or ""))
+        if not match:
+            continue
+        end = int(match.group(2))
+        if end > best[0]:
+            best = (end, str(document.get("content_markdown") or ""))
+    return best[1].strip()
+
+
 def compile_archive(
     db: Any, work_id: str, chapter_index: int, outline: str = "",
-    *, allow_future: bool = False,
+    *, allow_future: bool = False, include_network: bool = False,
 ) -> dict:
     if chapter_index < 1:
         raise ValueError("chapter_index must be at least 1")
@@ -3823,6 +4299,7 @@ def compile_archive(
         dict(module) for module in DEFAULT_ARCHIVE_MODULES
     ]
     sections: list[str] = []
+    rendered_network = False
     for module in modules:
         if not isinstance(module, dict):
             continue
@@ -3939,8 +4416,21 @@ def compile_archive(
                         f"- {payload.get('category')}·{payload.get('entity')}："
                         f"{payload.get('field') or ''} {payload.get('to') or ''}"
                     )
+        elif kind == "storyline_network":
+            network_text = _storyline_network_markdown(db, work_id, chapter_index)
+            if network_text:
+                sections.append(network_text)
+                rendered_network = True
+            else:
+                sections.append("- （暂无生效线网批次）")
         else:
             sections.append("- （未知模块类型）")
+
+    if include_network and not rendered_network:
+        network_text = _storyline_network_markdown(db, work_id, chapter_index)
+        if network_text:
+            sections.append("### 当前线网")
+            sections.append(network_text)
 
     previous = ""
     with db.connection() as connection:

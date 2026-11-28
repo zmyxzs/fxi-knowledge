@@ -101,6 +101,35 @@ paths:
       security: [{ApiKeyAuth: []}]
       responses:
         "200": {description: OK}
+  /api/works/{id}/rollback:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+        description: 作品 id 或作品名
+    post:
+      summary: 单章回滚（契约 I8）
+      description: |
+        写作台改写第 N 章后与知识库原子对齐：单事务删除 chapter_index >= N 的
+        故事记录与快照，supersede 所有 source_chapter >= N 的章节记忆／长期档案／线网，
+        并把 source_chapter 全部 < N 的最近一版长期档案恢复为 active。
+      security: [{ApiKeyAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from_chapter]
+              properties:
+                work: {type: string}
+                from_chapter: {type: integer, minimum: 1}
+      responses:
+        "200":
+          description: |
+            回滚回执：`deleted_story_records`、`deleted_snapshots`、
+            `superseded_documents`、`restored_archive`。
   /api/sources:
     get:
       summary: 章节列表
@@ -363,8 +392,22 @@ paths:
         "201": {description: Created}
   /api/compile_archive:
     post:
-      summary: 编译九模块档案
+      summary: 编译九模块档案（含当前线网）
+      description: 默认把当前生效的线网批次追加为固定模块；`include_network=false` 可关闭。
       security: [{ApiKeyAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [work, chapter_index]
+              properties:
+                work: {type: string}
+                chapter_index: {type: integer, minimum: 1}
+                outline: {type: string}
+                allow_future: {type: boolean}
+                include_network: {type: boolean, default: true}
       responses:
         "200": {description: OK}
   /api/documents:
@@ -381,14 +424,84 @@ paths:
       responses:
         "200": {description: OK}
     post:
-      summary: 保存文档工件
+      summary: 保存文档工件（外部写作台可直接回写）
+      description: |
+        `kind=chapter_memory` 且 `status=active` 时会在同一请求内完成单事务投影到
+        `kb_story_record`；`kind=archive_update` 只作为待审草稿（即使传 active 也停在
+        reviewed），需经 `/api/documents/review` 接受后才晋升为唯一 active 长期档案。
       security: [{ApiKeyAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [work, kind, scope_key, content]
+              properties:
+                work: {type: string}
+                kind:
+                  type: string
+                  enum:
+                    - chapter_memory
+                    - storyline_network
+                    - long_term_archive
+                    - archive_update
+                    - brainstorm_spec
+                    - chapter_beats
+                  description: |
+                    scope_key 约定：chapter_memory=`chapter:<n>`；
+                    long_term_archive / archive_update=`main`；
+                    storyline_network / chapter_beats=`batch:<start>-<end>`；
+                    brainstorm_spec=`global`。
+                scope_key: {type: string}
+                content:
+                  type: object
+                  description: |
+                    archive_update 必须可归一为三块：`review_draft`、`module_diffs`、
+                    `updated_archive_markdown`；`module_diffs[].info_type=dynamic`
+                    只允许 replace/remove/retire（动态状态以新换旧，禁止叠加）。
+                markdown: {type: string}
+                source_chapters:
+                  type: array
+                  items: {type: integer}
+                status:
+                  type: string
+                  enum: [draft, reviewed, active, rejected, superseded]
+                prompt_name: {type: string}
+                prompt_version: {type: string}
+                model: {type: string}
+                schema_version: {type: integer}
       responses:
         "201": {description: Created}
   /api/documents/review:
     post:
       summary: 接受或拒绝工件
+      description: |
+        `action=accept` 时：同 `(work, kind, scope_key)` 的旧 active 自动 supersede；
+        `kind=chapter_memory` 触发单事务投影；`kind=archive_update` 会生成新的
+        active `long_term_archive`（旧的自动 supersede）。
       security: [{ApiKeyAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [work, action]
+              anyOf:
+                - required: [document_id]
+                - required: [kind, scope_key, version]
+              properties:
+                work: {type: string}
+                document_id: {type: string}
+                kind: {type: string}
+                scope_key: {type: string}
+                version: {type: integer}
+                action: {type: string, enum: [accept, reject]}
+                note: {type: string, description: 审阅备注，写入工件的 review_note}
+                base_version:
+                  type: integer
+                  description: 乐观并发控制：与当前 active 版本不一致时返回 409
       responses:
         "200": {description: OK}
         "409": {description: Version conflict}
@@ -411,9 +524,28 @@ paths:
   /api/context:
     get:
       summary: 组装下一章上下文
+      description: |
+        默认读取唯一 active 长期档案 + 上一章章节记忆 + 当前批次线网 + 编译档案。
+        同一份事实不会同时拼 canonical 与 long_term_archive：两者都被点名时只保留
+        versioned 长期档案，另一个记入 `skipped_kinds`。
       parameters:
         - {name: work, in: query, schema: {type: string}}
         - {name: chapter, in: query, schema: {type: integer}}
         - {name: max_chars, in: query, schema: {type: integer, default: 60000}}
+        - name: include_kinds
+          in: query
+          schema: {type: string}
+          description: |
+            逗号分隔的工件种类白名单，例如
+            `long_term_archive,chapter_memory,storyline_network`。
+            省略时按默认组合。
+        - name: ref_work
+          in: query
+          schema: {type: string}
+          description: 只读挂载另一部作品的线网批次（拆书参考），必须与 ref_scope_key 同时给出。
+        - name: ref_scope_key
+          in: query
+          schema: {type: string}
+          description: 被参考作品里已审核的线网批次，如 batch:1-10。
       responses:
         "200": {description: OK}
