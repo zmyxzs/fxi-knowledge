@@ -11,3 +11,5 @@ build/
 tests/fixtures/chapter_memory_golden_real.jsonl
 tests/fixtures/chapter_memory_golden_blind.jsonl
 .tmpbench/
+.kb-query/*.sqlite3
+.pytest-auth.log
